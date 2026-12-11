@@ -1,0 +1,200 @@
+import { useState } from 'react';
+
+export type DiagramVariant =
+  | 'systems-blueprint'
+  | 'typography-grid'
+  | 'curriculum-architecture';
+
+interface EditorialMediaFrameProps {
+  imageUrl?: string;
+  imageAlt?: string;
+  diagramVariant?: DiagramVariant;
+  forceDiagram?: boolean;
+  priority?: boolean;
+  width?: number;
+  height?: number;
+  title: string;
+  className?: string;
+}
+
+function ArchitecturalDiagram({
+  variant,
+  title,
+}: {
+  variant: DiagramVariant;
+  title: string;
+}) {
+  return (
+    <div
+      className="relative flex h-full w-full items-center justify-center overflow-hidden bg-[#111B28] p-6"
+      aria-label={`${title} architectural schematic`}
+    >
+      <svg
+        viewBox="0 0 400 300"
+        className="h-full w-full max-w-[360px] text-[#8DA9C4]"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        role="img"
+        aria-hidden="true"
+      >
+        <defs>
+          <pattern
+            id={`grid-${variant}`}
+            width="24"
+            height="24"
+            patternUnits="userSpaceOnUse"
+          >
+            <path
+              d="M 24 0 L 0 0 0 24"
+              stroke="#283547"
+              strokeWidth="0.75"
+              strokeOpacity="0.65"
+            />
+          </pattern>
+        </defs>
+        <rect width="400" height="300" fill={`url(#grid-${variant})`} />
+
+        {variant === 'systems-blueprint' && (
+          <g>
+            <rect
+              x="44"
+              y="56"
+              width="124"
+              height="74"
+              stroke="#8DA9C4"
+              strokeWidth="1.2"
+              fill="#182333"
+            />
+            <rect
+              x="232"
+              y="56"
+              width="124"
+              height="74"
+              stroke="#283547"
+              strokeWidth="1.2"
+              fill="#0B111A"
+            />
+            <rect
+              x="138"
+              y="174"
+              width="124"
+              height="74"
+              stroke="#8DA9C4"
+              strokeWidth="1.2"
+              fill="#182333"
+            />
+            <path
+              d="M168 93 H232 M106 130 V211 H138 M294 130 V211 H262"
+              stroke="#8DA9C4"
+              strokeWidth="1.1"
+              strokeDasharray="4 4"
+            />
+            <circle cx="168" cy="93" r="3" fill="#F2F0E9" />
+            <circle cx="232" cy="93" r="3" fill="#8DA9C4" />
+            <line x1="60" y1="80" x2="132" y2="80" stroke="#F2F0E9" strokeWidth="1.5" />
+            <line x1="60" y1="96" x2="112" y2="96" stroke="#8593A3" strokeWidth="1" />
+            <line x1="248" y1="80" x2="320" y2="80" stroke="#B5BFCA" strokeWidth="1.5" />
+            <line x1="154" y1="198" x2="226" y2="198" stroke="#F2F0E9" strokeWidth="1.5" />
+            <line x1="154" y1="214" x2="208" y2="214" stroke="#8593A3" strokeWidth="1" />
+          </g>
+        )}
+
+        {variant === 'typography-grid' && (
+          <g>
+            <rect
+              x="48"
+              y="42"
+              width="304"
+              height="216"
+              stroke="#283547"
+              strokeWidth="1.2"
+              fill="#0B111A"
+            />
+            <line x1="148" y1="42" x2="148" y2="258" stroke="#283547" strokeWidth="1" />
+            <line x1="252" y1="42" x2="252" y2="258" stroke="#283547" strokeWidth="1" />
+            <line x1="48" y1="118" x2="352" y2="118" stroke="#8DA9C4" strokeWidth="1.1" />
+            <rect x="64" y="60" width="68" height="40" fill="#182333" stroke="#8DA9C4" strokeWidth="1" />
+            <line x1="164" y1="68" x2="332" y2="68" stroke="#F2F0E9" strokeWidth="2.5" />
+            <line x1="164" y1="84" x2="296" y2="84" stroke="#F2F0E9" strokeWidth="2.5" />
+            <line x1="164" y1="100" x2="238" y2="100" stroke="#8593A3" strokeWidth="1.2" />
+            <rect x="64" y="138" width="68" height="96" fill="#182333" stroke="#283547" strokeWidth="1" />
+            <rect x="164" y="138" width="72" height="96" fill="#182333" stroke="#283547" strokeWidth="1" />
+            <rect x="268" y="138" width="68" height="96" fill="#182333" stroke="#8DA9C4" strokeWidth="1" />
+          </g>
+        )}
+
+        {variant === 'curriculum-architecture' && (
+          <g>
+            <circle cx="98" cy="150" r="34" stroke="#8DA9C4" strokeWidth="1.3" fill="#182333" />
+            <circle cx="200" cy="96" r="28" stroke="#283547" strokeWidth="1.3" fill="#0B111A" />
+            <circle cx="200" cy="204" r="28" stroke="#283547" strokeWidth="1.3" fill="#0B111A" />
+            <rect
+              x="276"
+              y="116"
+              width="76"
+              height="68"
+              stroke="#F2F0E9"
+              strokeWidth="1.2"
+              fill="#182333"
+            />
+            <path
+              d="M128 134 L174 108 M128 166 L174 192 M226 108 L276 138 M226 192 L276 162"
+              stroke="#8DA9C4"
+              strokeWidth="1.1"
+            />
+            <circle cx="98" cy="150" r="5" fill="#F2F0E9" />
+            <line x1="292" y1="142" x2="336" y2="142" stroke="#F2F0E9" strokeWidth="1.5" />
+            <line x1="292" y1="156" x2="324" y2="156" stroke="#8593A3" strokeWidth="1" />
+          </g>
+        )}
+      </svg>
+    </div>
+  );
+}
+
+export function EditorialMediaFrame({
+  imageUrl,
+  imageAlt,
+  diagramVariant = 'systems-blueprint',
+  forceDiagram = false,
+  priority = false,
+  width = 1200,
+  height = 900,
+  title,
+  className = '',
+}: EditorialMediaFrameProps) {
+  const [hasError, setHasError] = useState(false);
+  const [isLoaded, setIsLoaded] = useState(false);
+
+  if (forceDiagram || !imageUrl || hasError) {
+    return (
+      <div className={`relative overflow-hidden bg-[#111B28] ${className}`}>
+        <ArchitecturalDiagram variant={diagramVariant} title={title} />
+      </div>
+    );
+  }
+
+  return (
+    <div className={`relative overflow-hidden bg-[#111B28] ${className}`}>
+      <img
+        src={imageUrl}
+        alt={imageAlt || title}
+        width={width}
+        height={height}
+        loading={priority ? 'eager' : 'lazy'}
+        decoding="async"
+        fetchPriority={priority ? 'high' : 'auto'}
+        referrerPolicy="no-referrer"
+        onLoad={() => setIsLoaded(true)}
+        onError={() => setHasError(true)}
+        className={`h-full w-full object-cover transition-all duration-300 ease-out group-hover:scale-[1.025] ${
+          isLoaded ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+      <div
+        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0B111A]/65 via-transparent to-[#0B111A]/15"
+        aria-hidden="true"
+      />
+    </div>
+  );
+}
