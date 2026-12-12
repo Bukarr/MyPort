@@ -54,20 +54,20 @@ export function JournalSection({ onReaderChange }: JournalSectionProps) {
     <section
       id="journal"
       aria-labelledby="journal-heading"
-      className="border-b border-[#283547] bg-[#111B28] py-20 md:py-24"
+      className="border-b border-hairline bg-surface py-20 md:py-24 transition-colors duration-200"
     >
       <div className="mx-auto max-w-[1200px] px-6 md:px-10">
         <div
           data-reveal
-          className="flex flex-col justify-between gap-6 border-b border-[#283547] pb-8 xl:flex-row xl:items-end"
+          className="flex flex-col justify-between gap-6 border-b border-hairline pb-8 xl:flex-row xl:items-end"
         >
           <div className="max-w-xl">
-            <p className="font-mono text-xs tracking-wide text-[#8DA9C4]">
+            <p className="font-mono text-xs tracking-wide text-accent">
               Journal & Insights
             </p>
             <h2
               id="journal-heading"
-              className="mt-3 font-display text-[clamp(1.75rem,2.8vw,2.35rem)] font-medium leading-[1.14] tracking-[-0.02em] text-[#F2F0E9]"
+              className="mt-3 font-display text-[clamp(1.75rem,2.8vw,2.35rem)] font-semibold leading-[1.14] tracking-[-0.025em] text-ink"
             >
               Notes on software, technology education & active learning.
             </h2>
@@ -87,10 +87,10 @@ export function JournalSection({ onReaderChange }: JournalSectionProps) {
                   role="tab"
                   aria-selected={isSelected}
                   onClick={() => setActiveTopic(tab.id)}
-                  className={`inline-flex min-h-[40px] items-center rounded-[2px] border px-3.5 py-2 text-xs font-medium whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer ${
+                  className={`inline-flex min-h-[40px] items-center rounded-lg border px-3.5 py-2 text-xs font-medium whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer ${
                     isSelected
-                      ? 'border-[#8DA9C4] bg-[#182333] text-[#F2F0E9]'
-                      : 'border-[#283547] bg-[#0B111A] text-[#8593A3] hover:border-[#8593A3] hover:text-[#F2F0E9]'
+                      ? 'border-accent bg-elevated text-ink'
+                      : 'border-hairline bg-canvas text-ink-muted hover:border-ink-muted hover:text-ink'
                   }`}
                 >
                   {tab.label}
@@ -113,29 +113,29 @@ export function JournalSection({ onReaderChange }: JournalSectionProps) {
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
               data-reveal-item
-              className="group flex flex-col justify-between border border-[#283547] bg-[#0B111A] p-7 transition-colors duration-150 hover:border-[#8DA9C4]/70"
+              className="group flex flex-col justify-between rounded-xl border border-hairline bg-canvas p-7 transition-colors duration-150 hover:border-accent/70"
             >
               <div>
-                <div className="flex flex-wrap items-center gap-2 border-b border-[#283547] pb-4 font-mono text-xs text-[#8593A3]">
-                  <span className="text-[#8DA9C4]">{entry.topicLabel}</span>
+                <div className="flex flex-wrap items-center gap-2 border-b border-hairline pb-4 font-mono text-xs text-ink-muted">
+                  <span className="text-accent">{entry.topicLabel}</span>
                   <span aria-hidden="true">·</span>
                   <span>{entry.publishedLabel}</span>
                 </div>
 
-                <h3 className="mt-5 font-display text-lg font-medium leading-snug text-[#F2F0E9] transition-colors duration-150 group-hover:text-[#8DA9C4]">
+                <h3 className="mt-5 font-display text-lg font-semibold leading-snug tracking-[-0.015em] text-ink transition-colors duration-150 group-hover:text-accent">
                   {entry.title}
                 </h3>
 
-                <p className="mt-3 text-sm leading-[1.65] text-[#B5BFCA]">
+                <p className="mt-3 text-sm font-normal leading-[1.7] text-ink-secondary">
                   {entry.summary}
                 </p>
               </div>
 
-              <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-t border-[#283547] pt-4">
+              <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-4">
                 <button
                   type="button"
                   onClick={() => setActiveEntry(entry)}
-                  className="group/btn inline-flex min-h-[36px] items-center gap-1.5 text-xs font-medium text-[#8DA9C4] transition-colors duration-150 hover:text-[#F2F0E9] cursor-pointer"
+                  className="group/btn inline-flex min-h-[36px] items-center gap-1.5 text-xs font-medium text-accent transition-colors duration-150 hover:text-ink cursor-pointer"
                 >
                   <span>Read note</span>
                   <ArrowUpRight
@@ -149,7 +149,7 @@ export function JournalSection({ onReaderChange }: JournalSectionProps) {
                     href={entry.externalUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex min-h-[36px] items-center gap-1.5 font-mono text-[11px] text-[#8593A3] transition-colors duration-150 hover:text-[#F2F0E9]"
+                    className="inline-flex min-h-[36px] items-center gap-1.5 font-mono text-[11px] text-ink-muted transition-colors duration-150 hover:text-ink"
                   >
                     <span>DEV</span>
                     <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -173,7 +173,7 @@ export function JournalSection({ onReaderChange }: JournalSectionProps) {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B111A]/85 p-4 backdrop-blur-sm md:p-8"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B111A]/80 p-4 backdrop-blur-sm md:p-8"
             onClick={() => setActiveEntry(null)}
           >
             <motion.div
@@ -182,12 +182,12 @@ export function JournalSection({ onReaderChange }: JournalSectionProps) {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 10, scale: 0.985 }}
               transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-              className="relative max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-[2px] border border-[#283547] bg-[#111B28] text-[#F2F0E9]"
+              className="relative max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-hairline bg-surface text-ink"
               onClick={(event) => event.stopPropagation()}
             >
-              <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-[#283547] bg-[#111B28]/95 px-6 py-4 backdrop-blur-sm">
-                <p className="font-mono text-xs text-[#8593A3]">
-                  <span className="text-[#8DA9C4]">
+              <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-hairline bg-surface/95 px-6 py-4 backdrop-blur-sm">
+                <p className="font-mono text-xs text-ink-muted">
+                  <span className="text-accent">
                     {activeEntry.topicLabel}
                   </span>
                   {' · '}
@@ -198,7 +198,7 @@ export function JournalSection({ onReaderChange }: JournalSectionProps) {
                   type="button"
                   onClick={() => setActiveEntry(null)}
                   aria-label="Close journal article"
-                  className="inline-flex h-10 w-10 items-center justify-center rounded-[2px] border border-[#283547] bg-[#182333] text-[#F2F0E9] transition-colors duration-150 hover:border-[#8DA9C4] cursor-pointer"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-hairline bg-elevated text-ink transition-colors duration-150 hover:border-accent cursor-pointer"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -207,24 +207,24 @@ export function JournalSection({ onReaderChange }: JournalSectionProps) {
               <article className="p-6 md:p-8">
                 <h3
                   id="journal-modal-title"
-                  className="font-display text-2xl font-medium leading-tight tracking-[-0.015em] text-[#F2F0E9]"
+                  className="font-display text-2xl font-semibold leading-tight tracking-[-0.02em] text-ink"
                 >
                   {activeEntry.title}
                 </h3>
 
-                <div className="mt-6 space-y-4 border-t border-[#283547] pt-6 text-[15px] leading-[1.75] text-[#B5BFCA]">
+                <div className="mt-6 space-y-4 border-t border-hairline pt-6 text-[15px] font-normal leading-[1.76] text-ink-secondary">
                   {activeEntry.paragraphs.map((paragraph) => (
                     <p key={paragraph.slice(0, 28)}>{paragraph}</p>
                   ))}
                 </div>
 
                 {activeEntry.externalUrl && (
-                  <div className="mt-8 border-t border-[#283547] pt-6">
+                  <div className="mt-8 border-t border-hairline pt-6">
                     <a
                       href={activeEntry.externalUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex min-h-[40px] items-center gap-2 rounded-[2px] border border-[#8DA9C4] bg-[#0B111A] px-4 py-2 text-xs font-medium text-[#F2F0E9] transition-colors duration-150 hover:bg-[#8DA9C4] hover:text-[#0B111A]"
+                      className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-accent bg-canvas px-4 py-2 text-xs font-medium text-ink transition-colors duration-150 hover:bg-accent hover:text-accent-ink"
                     >
                       <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>

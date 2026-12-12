@@ -14,6 +14,13 @@ import { SelectedProjectsSection } from './components/SelectedProjectsSection';
 import { SELECTED_PROJECTS } from './data/portfolioData';
 import { usePortfolioMotion } from './hooks/usePortfolioMotion';
 import { getProjectBySlug } from './utils/portfolio';
+import {
+  applyThemeToDocument,
+  getNextTheme,
+  resolveInitialTheme,
+  THEME_STORAGE_KEY,
+  type ThemeMode,
+} from './utils/theme';
 
 const OBSERVED_SECTIONS = [
   'about',
@@ -32,7 +39,30 @@ export default function App() {
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
   const [isJournalOpen, setIsJournalOpen] = useState(false);
   const [activeSection, setActiveSection] = useState<string>('about');
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    if (typeof window === 'undefined') {
+      return 'dark';
+    }
+    try {
+      return resolveInitialTheme(window.localStorage.getItem(THEME_STORAGE_KEY));
+    } catch {
+      return 'dark';
+    }
+  });
   const nameInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    applyThemeToDocument(theme);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage write errors in restricted browsing contexts
+    }
+  }, [theme]);
+
+  const handleToggleTheme = () => {
+    setTheme((prev) => getNextTheme(prev));
+  };
 
   const selectedProject = getProjectBySlug(
     SELECTED_PROJECTS,
@@ -115,16 +145,18 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen bg-[#0B111A] text-[#F2F0E9]">
+      <div className="min-h-screen bg-canvas text-ink transition-colors duration-200">
         <a
           href="#main-content"
-          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:bg-[#F2F0E9] focus:px-4 focus:py-2 focus:text-xs focus:font-medium focus:text-[#0B111A]"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:bg-ink focus:px-4 focus:py-2 focus:text-xs focus:font-medium focus:text-canvas"
         >
           Skip to main content
         </a>
 
         <Navbar
           activeSection={activeSection}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
           onNavigateSection={handleNavigateSection}
           onContactClick={handleContactClick}
         />

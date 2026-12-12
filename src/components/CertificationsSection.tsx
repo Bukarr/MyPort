@@ -5,26 +5,26 @@ export function CertificationsSection() {
     <section
       id="certifications"
       aria-labelledby="certifications-heading"
-      className="border-b border-[#283547] bg-[#0B111A] py-20 md:py-24"
+      className="border-b border-hairline bg-canvas py-20 md:py-24 transition-colors duration-200"
     >
       <div className="mx-auto max-w-[1200px] px-6 md:px-10">
         <div
           data-reveal
-          className="flex flex-col justify-between gap-6 border-b border-[#283547] pb-8 md:flex-row md:items-end"
+          className="flex flex-col justify-between gap-6 border-b border-hairline pb-8 md:flex-row md:items-end"
         >
           <div>
-            <p className="font-mono text-xs tracking-wide text-[#8DA9C4]">
+            <p className="font-mono text-xs tracking-wide text-accent">
               Certifications & Achievements
             </p>
             <h2
               id="certifications-heading"
-              className="mt-3 font-display text-[clamp(1.75rem,3vw,2.5rem)] font-medium leading-[1.14] tracking-[-0.02em] text-[#F2F0E9]"
+              className="mt-3 font-display text-[clamp(1.75rem,3vw,2.5rem)] font-semibold leading-[1.14] tracking-[-0.025em] text-ink"
             >
               Verified credentials, awards & institutional recognition.
             </h2>
           </div>
 
-          <p className="max-w-[42ch] text-sm leading-relaxed text-[#B5BFCA]">
+          <p className="max-w-[42ch] text-sm font-normal leading-[1.68] text-ink-secondary">
             Formal technical certificates, hackathon placement, and departmental
             recognition from academic and community engagements.
           </p>
@@ -38,28 +38,28 @@ export function CertificationsSection() {
             <article
               key={item.id}
               data-reveal-item
-              className="flex flex-col justify-between border border-[#283547] bg-[#111B28] p-6 transition-colors duration-200 hover:border-[#8DA9C4]/60"
+              className="flex flex-col justify-between rounded-xl border border-hairline bg-surface p-6 transition-colors duration-200 hover:border-accent/60"
             >
               <div>
-                <div className="flex items-center justify-between gap-3 border-b border-[#283547] pb-3 font-mono text-xs">
-                  <span className="text-[#8DA9C4]">{item.kind}</span>
+                <div className="flex items-center justify-between gap-3 border-b border-hairline pb-3 font-mono text-xs">
+                  <span className="text-accent">{item.kind}</span>
                   {item.period && (
-                    <span className="tabular-nums text-[#8593A3]">
+                    <span className="tabular-nums text-ink-muted">
                       {item.period}
                     </span>
                   )}
                 </div>
 
-                <h3 className="mt-4 font-display text-lg font-medium text-[#F2F0E9]">
+                <h3 className="mt-4 font-display text-lg font-semibold tracking-[-0.015em] text-ink">
                   {item.title}
                 </h3>
 
-                <p className="mt-1 font-mono text-xs text-[#B5BFCA]">
+                <p className="mt-1 font-mono text-xs text-ink-secondary">
                   {item.issuer}
                 </p>
               </div>
 
-              <p className="mt-4 text-[13px] leading-relaxed text-[#8593A3]">
+              <p className="mt-4 text-[13.5px] font-normal leading-[1.64] text-ink-muted">
                 {item.detail}
               </p>
             </article>

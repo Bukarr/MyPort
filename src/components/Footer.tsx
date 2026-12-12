@@ -6,8 +6,8 @@ interface FooterProps {
 
 export function Footer({ onNavigateSection }: FooterProps) {
   return (
-    <footer className="bg-[#0B111A] py-8">
-      <div className="mx-auto flex max-w-[1200px] flex-col items-start justify-between gap-4 px-6 text-xs text-[#8593A3] sm:flex-row sm:items-center md:px-10">
+    <footer className="bg-canvas py-8 transition-colors duration-200">
+      <div className="mx-auto flex max-w-[1200px] flex-col items-start justify-between gap-4 px-6 text-xs text-ink-muted sm:flex-row sm:items-center md:px-10">
         <p className="font-mono">
           © 2026 {PROFILE.name} ({PROFILE.moniker}) · {PROFILE.location}.
         </p>
@@ -24,7 +24,7 @@ export function Footer({ onNavigateSection }: FooterProps) {
                 event.preventDefault();
                 onNavigateSection(link.id);
               }}
-              className="py-1 transition-colors duration-150 hover:text-[#F2F0E9]"
+              className="py-1 transition-colors duration-150 hover:text-ink"
             >
               {link.label}
             </a>
@@ -35,7 +35,7 @@ export function Footer({ onNavigateSection }: FooterProps) {
               event.preventDefault();
               onNavigateSection('top');
             }}
-            className="py-1 font-mono text-[#8DA9C4] transition-colors duration-150 hover:text-[#F2F0E9]"
+            className="py-1 font-mono text-accent transition-colors duration-150 hover:text-ink"
           >
             Back to top
           </a>

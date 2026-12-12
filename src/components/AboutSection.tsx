@@ -1,9 +1,11 @@
+import { Download } from 'lucide-react';
 import {
   ABOUT_JOURNEY,
   CORE_ROLES,
   GROWING_INTERESTS,
   PROFILE,
 } from '../data/portfolioData';
+import { downloadBukarrCv } from '../utils/cvPdf';
 
 export function AboutSection() {
   const coreDisciplines = CORE_ROLES.map((role) => role.title).join(' · ');
@@ -12,27 +14,27 @@ export function AboutSection() {
     <section
       id="about"
       aria-labelledby="about-heading"
-      className="border-b border-[#283547] bg-[#0B111A] py-20 md:py-24"
+      className="border-b border-hairline bg-canvas py-20 md:py-24 transition-colors duration-200"
     >
       <div className="mx-auto max-w-[1200px] px-6 md:px-10">
         <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:gap-14">
           {/* Left Column: Journey, Philosophy & Story */}
           <div data-reveal className="lg:col-span-7">
-            <p className="font-mono text-xs tracking-wide text-[#8DA9C4]">
+            <p className="font-mono text-xs tracking-wide text-accent">
               About
             </p>
             <h2
               id="about-heading"
-              className="mt-3 font-display text-[clamp(1.75rem,3vw,2.5rem)] font-medium leading-[1.14] tracking-[-0.02em] text-[#F2F0E9]"
+              className="mt-3 font-display text-[clamp(1.75rem,3vw,2.5rem)] font-semibold leading-[1.14] tracking-[-0.025em] text-ink"
             >
               Journey, craft & educational purpose.
             </h2>
 
-            <blockquote className="mt-8 border-y border-[#283547] py-5 font-display text-lg leading-relaxed text-[#F2F0E9]">
+            <blockquote className="mt-8 border-y border-hairline py-5 font-display text-lg font-medium leading-[1.6] tracking-[-0.012em] text-ink">
               {ABOUT_JOURNEY.originQuote}
             </blockquote>
 
-            <div className="mt-7 space-y-4 text-[15px] leading-[1.7] text-[#B5BFCA]">
+            <div className="mt-7 space-y-4 text-[15px] font-normal leading-[1.74] text-ink-secondary">
               {ABOUT_JOURNEY.paragraphs.map((paragraph) => (
                 <p key={paragraph.slice(0, 32)}>{paragraph}</p>
               ))}
@@ -41,36 +43,36 @@ export function AboutSection() {
 
           {/* Right Column: Education, Profile Coordinates & Affiliations */}
           <div data-reveal className="space-y-8 lg:col-span-5">
-            <div className="border border-[#283547] bg-[#111B28] p-7">
-              <div className="flex items-center justify-between border-b border-[#283547] pb-4 font-mono text-xs">
-                <span className="text-[#8DA9C4]">Profile Summary</span>
-                <span className="text-[#8593A3]">{PROFILE.location}</span>
+            <div className="rounded-xl border border-hairline bg-surface p-7 transition-colors duration-200">
+              <div className="flex items-center justify-between border-b border-hairline pb-4 font-mono text-xs">
+                <span className="text-accent">Profile Summary</span>
+                <span className="text-ink-muted">{PROFILE.location}</span>
               </div>
 
-              <dl className="mt-5 divide-y divide-[#283547] text-sm">
+              <dl className="mt-5 divide-y divide-hairline text-sm">
                 <div className="py-3">
-                  <dt className="font-mono text-xs text-[#8593A3]">Name</dt>
-                  <dd className="mt-1 font-medium text-[#F2F0E9]">
+                  <dt className="font-mono text-xs text-ink-muted">Name</dt>
+                  <dd className="mt-1 font-medium text-ink">
                     {PROFILE.name} ({PROFILE.moniker})
                   </dd>
                 </div>
                 <div className="py-3">
-                  <dt className="font-mono text-xs text-[#8593A3]">
+                  <dt className="font-mono text-xs text-ink-muted">
                     Core Disciplines
                   </dt>
-                  <dd className="mt-1 text-[#B5BFCA]">{coreDisciplines}</dd>
+                  <dd className="mt-1 text-ink-secondary">{coreDisciplines}</dd>
                 </div>
                 <div className="py-3">
-                  <dt className="font-mono text-xs text-[#8593A3]">
+                  <dt className="font-mono text-xs text-ink-muted">
                     Education
                   </dt>
                   <dd className="mt-2 space-y-3">
                     {ABOUT_JOURNEY.education.map((edu) => (
                       <div key={edu.credential}>
-                        <p className="font-medium text-[#F2F0E9]">
+                        <p className="font-medium text-ink">
                           {edu.credential}
                         </p>
-                        <p className="text-xs text-[#8593A3]">
+                        <p className="text-xs text-ink-muted">
                           {edu.institution} · {edu.period}
                         </p>
                       </div>
@@ -78,15 +80,27 @@ export function AboutSection() {
                   </dd>
                 </div>
               </dl>
+
+              <div className="mt-5 border-t border-hairline pt-5">
+                <button
+                  type="button"
+                  onClick={downloadBukarrCv}
+                  data-testid="about-download-cv"
+                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-accent/70 bg-elevated px-4 py-2 text-xs font-medium text-ink transition-all duration-150 hover:bg-accent hover:text-accent-ink active:scale-[0.98] cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Download Curriculum Vitae (PDF)</span>
+                </button>
+              </div>
             </div>
 
-            <div className="border border-[#283547] bg-[#111B28] p-7">
-              <h3 className="font-mono text-xs text-[#8DA9C4]">
+            <div className="rounded-xl border border-hairline bg-surface p-7 transition-colors duration-200">
+              <h3 className="font-mono text-xs text-accent">
                 Community & Academic Affiliations
               </h3>
-              <ul className="mt-4 divide-y divide-[#283547]/80 border-t border-[#283547]/80">
+              <ul className="mt-4 divide-y divide-hairline/80 border-t border-hairline/80">
                 {ABOUT_JOURNEY.affiliations.map((item) => (
-                  <li key={item} className="py-2.5 text-[13px] text-[#B5BFCA]">
+                  <li key={item} className="py-2.5 text-[13px] text-ink-secondary">
                     {item}
                   </li>
                 ))}
@@ -96,20 +110,20 @@ export function AboutSection() {
         </div>
 
         {/* Growing Interests — Explicitly framed as emerging exploration, not specialization */}
-        <div className="mt-16 border-t border-[#283547] pt-12">
+        <div className="mt-16 border-t border-hairline pt-12">
           <div
             data-reveal
             className="flex flex-col justify-between gap-4 md:flex-row md:items-end"
           >
             <div>
-              <p className="font-mono text-xs tracking-wide text-[#8DA9C4]">
+              <p className="font-mono text-xs tracking-wide text-accent">
                 Growing Interests & Active Exploration
               </p>
-              <h3 className="mt-2 font-display text-2xl font-medium tracking-[-0.015em] text-[#F2F0E9]">
+              <h3 className="mt-2 font-display text-2xl font-semibold tracking-[-0.02em] text-ink">
                 Evolving technical curiosity beyond core practice.
               </h3>
             </div>
-            <p className="max-w-[44ch] text-xs leading-relaxed text-[#8593A3]">
+            <p className="max-w-[44ch] text-xs font-normal leading-relaxed text-ink-muted">
               Presented honestly as ongoing learning and experimentation—not as
               established specializations.
             </p>
@@ -123,32 +137,32 @@ export function AboutSection() {
               <article
                 key={interest.title}
                 data-reveal-item
-                className="flex flex-col justify-between border border-[#283547] bg-[#111B28] p-6 transition-colors duration-200 hover:border-[#8DA9C4]/60"
+                className="flex flex-col justify-between rounded-xl border border-hairline bg-surface p-6 transition-colors duration-200 hover:border-accent/60"
               >
                 <div>
-                  <div className="flex items-center justify-between border-b border-[#283547] pb-3 font-mono text-xs">
-                    <span className="tabular-nums text-[#8DA9C4]">
+                  <div className="flex items-center justify-between border-b border-hairline pb-3 font-mono text-xs">
+                    <span className="tabular-nums text-accent">
                       {interest.index}.
                     </span>
-                    <span className="text-[#8593A3]">{interest.framing}</span>
+                    <span className="text-ink-muted">{interest.framing}</span>
                   </div>
-                  <h4 className="mt-5 font-display text-lg font-medium text-[#F2F0E9]">
+                  <h4 className="mt-5 font-display text-lg font-semibold tracking-[-0.015em] text-ink">
                     {interest.title}
                   </h4>
-                  <p className="mt-2.5 text-sm leading-relaxed text-[#B5BFCA]">
+                  <p className="mt-2.5 text-sm font-normal leading-[1.68] text-ink-secondary">
                     {interest.description}
                   </p>
                 </div>
 
-                <ul className="mt-5 space-y-2 border-t border-[#283547] pt-4">
+                <ul className="mt-5 space-y-2 border-t border-hairline pt-4">
                   {interest.focusPoints.map((point) => (
                     <li
                       key={point}
-                      className="flex items-start gap-2.5 text-xs leading-relaxed text-[#8593A3]"
+                      className="flex items-start gap-2.5 text-xs leading-relaxed text-ink-muted"
                     >
                       <span
                         aria-hidden="true"
-                        className="mt-1.5 h-1 w-1 shrink-0 bg-[#8DA9C4]"
+                        className="mt-1.5 h-1 w-1 shrink-0 bg-accent"
                       />
                       <span>{point}</span>
                     </li>

@@ -1,5 +1,4 @@
 import type {
-  DesignCategory,
   FeaturedProject,
   GraphicDesignPiece,
   JournalEntry,
@@ -23,6 +22,13 @@ export interface ContactFormErrors {
 export interface ContactValidationResult {
   isValid: boolean;
   errors: ContactFormErrors;
+}
+
+export interface VirtualCarouselSlide {
+  piece: GraphicDesignPiece;
+  realIndex: number;
+  isClone: boolean;
+  key: string;
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -72,6 +78,10 @@ export function stepCarouselVirtualIndex(
   if (total <= 0) {
     return { nextVirtualIndex: 0, normalizedRealIndex: 0 };
   }
+  if (cloneCount === 0) {
+    const wrapped = wrapCarouselIndex(virtualIndex + delta, total);
+    return { nextVirtualIndex: wrapped, normalizedRealIndex: wrapped };
+  }
   const nextVirtualIndex = virtualIndex + delta;
   const normalizedRealIndex = wrapCarouselIndex(
     nextVirtualIndex - cloneCount,
@@ -85,7 +95,7 @@ export function getRecenteredVirtualIndex(
   total: number,
   cloneCount: number
 ): number | null {
-  if (total <= 0) {
+  if (total <= 0 || cloneCount <= 0) {
     return null;
   }
   if (virtualIndex < cloneCount) {
@@ -97,36 +107,63 @@ export function getRecenteredVirtualIndex(
   return null;
 }
 
-export function hasUniqueDesignAssets(pieces: GraphicDesignPiece[]): boolean {
-  const uniqueUrls = new Set(pieces.map((piece) => piece.imageUrl));
-  return uniqueUrls.size === pieces.length;
-}
-
-export function filterDesignPieces(
-  pieces: GraphicDesignPiece[],
-  category: DesignCategory
-): GraphicDesignPiece[] {
-  if (category === 'all') {
-    return pieces;
+export function buildCarouselSlides(
+  items: GraphicDesignPiece[],
+  cloneCount: number = 4
+): {
+  slides: VirtualCarouselSlide[];
+  usesClones: boolean;
+  activeCloneCount: number;
+} {
+  const total = items.length;
+  if (total === 0) {
+    return { slides: [], usesClones: false, activeCloneCount: 0 };
   }
-  return pieces.filter((piece) => piece.category === category);
-}
 
-export function countDesignPieces(
-  pieces: GraphicDesignPiece[]
-): Record<DesignCategory, number> {
-  const counts: Record<DesignCategory, number> = {
-    all: pieces.length,
-    flyers: 0,
-    identity: 0,
-    editorial: 0,
+  // Use seamless infinite-loop clone buffer once there are enough cards to fill the desktop track
+  if (total < cloneCount) {
+    return {
+      slides: items.map((piece, idx) => ({
+        piece,
+        realIndex: idx,
+        isClone: false,
+        key: `real-${piece.id}`,
+      })),
+      usesClones: false,
+      activeCloneCount: 0,
+    };
+  }
+
+  const leading: VirtualCarouselSlide[] = items
+    .slice(-cloneCount)
+    .map((piece, idx) => ({
+      piece,
+      realIndex: total - cloneCount + idx,
+      isClone: true,
+      key: `clone-pre-${piece.id}-${idx}`,
+    }));
+
+  const canonical: VirtualCarouselSlide[] = items.map((piece, idx) => ({
+    piece,
+    realIndex: idx,
+    isClone: false,
+    key: `real-${piece.id}`,
+  }));
+
+  const trailing: VirtualCarouselSlide[] = items
+    .slice(0, cloneCount)
+    .map((piece, idx) => ({
+      piece,
+      realIndex: idx,
+      isClone: true,
+      key: `clone-post-${piece.id}-${idx}`,
+    }));
+
+  return {
+    slides: [...leading, ...canonical, ...trailing],
+    usesClones: true,
+    activeCloneCount: cloneCount,
   };
-
-  for (const piece of pieces) {
-    counts[piece.category] += 1;
-  }
-
-  return counts;
 }
 
 export function filterJournalEntries(
@@ -180,4 +217,21 @@ export function validateContactForm(
     isValid: Object.keys(errors).length === 0,
     errors,
   };
+}
+
+export function buildWhatsAppMessageUrl(
+  phoneNumber: string,
+  input: ContactFormInput
+): string {
+  const digits = phoneNumber.replace(/\D/g, '');
+  const lines = [
+    'Hello BUKARR,',
+    `Name: ${input.name.trim()}`,
+    `Email: ${input.email.trim()}`,
+    `Focus: ${input.topic.trim()}`,
+    '',
+    'Message:',
+    input.message.trim(),
+  ];
+  return `https://wa.me/${digits}?text=${encodeURIComponent(lines.join('\n'))}`;
 }
