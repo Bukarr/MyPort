@@ -1,14 +1,11 @@
 import {
   ChevronLeft,
   ChevronRight,
-  ImagePlus,
+  Image as ImageIcon,
   Loader2,
   Maximize2,
   Pause,
-  Pencil,
   Play,
-  Plus,
-  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
@@ -22,22 +19,13 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import type { GraphicDesignPiece } from '../data/portfolioData';
-import { fetchDesigns } from '../utils/designStorage';
-import {
-  mergeDesignsOnCreate,
-  mergeDesignsOnUpdate,
-  removeDesignById,
-} from '../utils/designValidation';
+import { fetchDesigns } from '../utils/cmsStorage';
 import {
   buildCarouselSlides,
   getRecenteredVirtualIndex,
   stepCarouselVirtualIndex,
   wrapCarouselIndex,
 } from '../utils/portfolio';
-import {
-  DesignManagerModal,
-  type ManagerInitialIntent,
-} from './DesignManagerModal';
 
 const CLONE_COUNT = 4;
 const CARD_GAP_PX = 24;
@@ -121,11 +109,6 @@ export function GraphicDesignSection({
   const [isLoadingGallery, setIsLoadingGallery] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [isManagerOpen, setIsManagerOpen] = useState(false);
-  const [managerIntent, setManagerIntent] = useState<ManagerInitialIntent>({
-    mode: 'list',
-  });
-
   const [virtualIndex, setVirtualIndex] = useState(0);
   const [instantSnap, setInstantSnap] = useState(false);
   const [isPausedByHover, setIsPausedByHover] = useState(false);
@@ -182,10 +165,9 @@ export function GraphicDesignSection({
       : null;
 
   useEffect(() => {
-    onLightboxChange?.(lightboxIndex !== null || isManagerOpen);
-  }, [lightboxIndex, isManagerOpen, onLightboxChange]);
+    onLightboxChange?.(lightboxIndex !== null);
+  }, [lightboxIndex, onLightboxChange]);
 
-  // Measure actual card stride across mobile, tablet, and desktop breakpoints
   useEffect(() => {
     const cardEl = firstCardRef.current;
     if (!cardEl || total === 0) return;
@@ -209,7 +191,6 @@ export function GraphicDesignSection({
     return () => observer.disconnect();
   }, [total, virtualSlides.length]);
 
-  // Re-enable smooth transitions right after an invisible boundary snap
   useEffect(() => {
     if (!instantSnap) return;
     const rafId = window.requestAnimationFrame(() => {
@@ -264,8 +245,7 @@ export function GraphicDesignSection({
     !isPausedByUser &&
     !isFocusWithin &&
     !isDragging &&
-    lightboxIndex === null &&
-    !isManagerOpen;
+    lightboxIndex === null;
 
   useEffect(() => {
     if (!shouldAutoPlay) return;
@@ -275,7 +255,6 @@ export function GraphicDesignSection({
     return () => window.clearTimeout(timerId);
   }, [shouldAutoPlay, virtualIndex, stepSlide]);
 
-  // Lightbox body scroll lock + keyboard navigation
   useEffect(() => {
     if (lightboxIndex === null) return;
 
@@ -365,43 +344,6 @@ export function GraphicDesignSection({
     setLightboxIndex(realIndex);
   };
 
-  const openManager = (intent: ManagerInitialIntent) => {
-    setManagerIntent(intent);
-    setIsManagerOpen(true);
-  };
-
-  const handleDesignCreated = (created: GraphicDesignPiece) => {
-    setItems((prev) => {
-      const next = mergeDesignsOnCreate(prev, created);
-      const nextOffset = next.length >= CLONE_COUNT ? CLONE_COUNT : 0;
-      setInstantSnap(true);
-      setVirtualIndex(nextOffset + (next.length - 1));
-      return next;
-    });
-  };
-
-  const handleDesignUpdated = (updated: GraphicDesignPiece) => {
-    setItems((prev) => mergeDesignsOnUpdate(prev, updated));
-  };
-
-  const handleDesignDeleted = (deletedId: string) => {
-    setItems((prev) => {
-      const next = removeDesignById(prev, deletedId);
-      const nextOffset = next.length >= CLONE_COUNT ? CLONE_COUNT : 0;
-      setInstantSnap(true);
-      if (next.length === 0) {
-        setVirtualIndex(0);
-        setLightboxIndex(null);
-      } else {
-        setVirtualIndex(nextOffset);
-        setLightboxIndex((curr) =>
-          curr === null ? null : Math.min(curr, next.length - 1)
-        );
-      }
-      return next;
-    });
-  };
-
   const trackX = -(virtualIndex * stridePx) + dragOffsetPx;
 
   return (
@@ -411,7 +353,7 @@ export function GraphicDesignSection({
       className="border-b border-hairline bg-canvas py-20 md:py-24 transition-colors duration-200"
     >
       <div className="mx-auto max-w-[1200px] px-6 md:px-10">
-        {/* Header Row + Studio Gallery Controls */}
+        {/* Header Row + Public Playback Controls Only */}
         <div
           data-reveal
           className="flex flex-col justify-between gap-6 border-b border-hairline pb-8 lg:flex-row lg:items-end"
@@ -433,105 +375,73 @@ export function GraphicDesignSection({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            {total > 0 && (
-              <>
-                <span
-                  data-testid="carousel-counter"
-                  className="mr-1 font-mono text-xs tabular-nums text-ink-secondary"
-                  aria-live="polite"
-                >
-                  {String(activeRealIndex + 1).padStart(2, '0')} /{' '}
-                  {String(total).padStart(2, '0')}
-                </span>
+          {total > 0 && (
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <span
+                data-testid="carousel-counter"
+                className="mr-1 font-mono text-xs tabular-nums text-ink-secondary"
+                aria-live="polite"
+              >
+                {String(activeRealIndex + 1).padStart(2, '0')} /{' '}
+                {String(total).padStart(2, '0')}
+              </span>
 
-                {total > 1 && (
-                  <>
+              {total > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setIsPausedByUser((prev) => !prev)}
+                    aria-label={
+                      isPausedByUser
+                        ? 'Resume carousel auto-advance'
+                        : 'Pause carousel auto-advance'
+                    }
+                    aria-pressed={isPausedByUser}
+                    className="inline-flex h-10 items-center gap-2 rounded-lg border border-hairline bg-surface px-3.5 text-xs font-medium text-ink-secondary whitespace-nowrap shrink-0 transition-colors duration-150 hover:border-accent hover:text-ink cursor-pointer"
+                  >
+                    {isPausedByUser ? (
+                      <>
+                        <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Play</span>
+                      </>
+                    ) : (
+                      <>
+                        <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Pause</span>
+                      </>
+                    )}
+                  </button>
+
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setIsPausedByUser((prev) => !prev)}
-                      aria-label={
-                        isPausedByUser
-                          ? 'Resume carousel auto-advance'
-                          : 'Pause carousel auto-advance'
-                      }
-                      aria-pressed={isPausedByUser}
-                      className="inline-flex h-10 items-center gap-2 rounded-lg border border-hairline bg-surface px-3.5 text-xs font-medium text-ink-secondary whitespace-nowrap shrink-0 transition-colors duration-150 hover:border-accent hover:text-ink cursor-pointer"
+                      onClick={() => stepSlide(-1)}
+                      aria-label="Previous graphic design"
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-hairline bg-surface text-ink transition-all duration-150 hover:-translate-x-0.5 hover:border-accent hover:bg-elevated cursor-pointer"
                     >
-                      {isPausedByUser ? (
-                        <>
-                          <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Play</span>
-                        </>
-                      ) : (
-                        <>
-                          <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Pause</span>
-                        </>
-                      )}
+                      <ChevronLeft className="h-4 w-4" aria-hidden="true" />
                     </button>
 
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => stepSlide(-1)}
-                        aria-label="Previous graphic design"
-                        className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-hairline bg-surface text-ink transition-all duration-150 hover:-translate-x-0.5 hover:border-accent hover:bg-elevated cursor-pointer"
-                      >
-                        <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => stepSlide(1)}
-                        aria-label="Next graphic design"
-                        className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-hairline bg-surface text-ink transition-all duration-150 hover:translate-x-0.5 hover:border-accent hover:bg-elevated cursor-pointer"
-                      >
-                        <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </>
-                )}
-              </>
-            )}
-
-            {/* Discreet Portfolio Management Control */}
-            <button
-              type="button"
-              data-testid="design-manage-button"
-              onClick={() =>
-                openManager(total === 0 ? { mode: 'create' } : { mode: 'list' })
-              }
-              aria-label={
-                total === 0
-                  ? 'Add graphic design project'
-                  : 'Manage graphic design gallery'
-              }
-              className="inline-flex h-10 items-center gap-2 rounded-lg border border-hairline bg-surface px-3.5 text-xs font-medium text-ink-secondary whitespace-nowrap shrink-0 transition-colors duration-150 hover:border-accent hover:text-ink cursor-pointer"
-            >
-              {total === 0 ? (
-                <>
-                  <Plus className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
-                  <span>Add Project</span>
-                </>
-              ) : (
-                <>
-                  <SlidersHorizontal
-                    className="h-3.5 w-3.5 text-accent"
-                    aria-hidden="true"
-                  />
-                  <span>Manage</span>
+                    <button
+                      type="button"
+                      onClick={() => stepSlide(1)}
+                      aria-label="Next graphic design"
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-hairline bg-surface text-ink transition-all duration-150 hover:translate-x-0.5 hover:border-accent hover:bg-elevated cursor-pointer"
+                    >
+                      <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
                 </>
               )}
-            </button>
-          </div>
+            </div>
+          )}
         </div>
 
-        {/* Loading, Error, Empty State, or Interactive Carousel */}
+        {/* Loading, Error, Visitor Empty State, or Interactive Carousel */}
         {isLoadingGallery ? (
           <div
             data-testid="design-loading-state"
-            className="mt-10 flex min-h-[320px] items-center justify-center rounded-xl border border-hairline bg-surface/60 px-6 py-16"
+            className="mt-10 flex min-h-[280px] items-center justify-center rounded-xl border border-hairline bg-surface/60 px-6 py-16"
           >
             <div className="flex items-center gap-3 font-mono text-xs text-ink-secondary">
               <Loader2
@@ -544,7 +454,7 @@ export function GraphicDesignSection({
         ) : loadError ? (
           <div
             role="alert"
-            className="mt-10 flex min-h-[260px] flex-col items-center justify-center rounded-xl border border-hairline bg-surface px-6 py-14 text-center"
+            className="mt-10 flex min-h-[240px] flex-col items-center justify-center rounded-xl border border-hairline bg-surface px-6 py-14 text-center"
           >
             <p className="text-sm text-ink-secondary">{loadError}</p>
             <button
@@ -561,28 +471,18 @@ export function GraphicDesignSection({
             className="mt-10 flex flex-col items-center justify-center rounded-xl border border-hairline bg-surface px-6 py-16 text-center md:py-20"
           >
             <div className="inline-flex h-12 w-12 items-center justify-center rounded-xl border border-hairline bg-canvas text-accent">
-              <ImagePlus className="h-5 w-5" aria-hidden="true" />
+              <ImageIcon className="h-5 w-5" aria-hidden="true" />
             </div>
             <p className="mt-4 font-mono text-xs tracking-wide text-accent">
-              00 Projects Published
+              Curated Gallery
             </p>
             <h3 className="mt-2 font-display text-lg font-semibold tracking-[-0.015em] text-ink">
-              Ready for your graphic design work.
+              No graphic design pieces published yet.
             </h3>
             <p className="mt-2 max-w-md text-sm font-normal leading-[1.68] text-ink-secondary">
-              Upload your event flyers, posters, brand systems, and editorial
-              compositions directly from your device to populate the showcase
-              carousel.
+              Selected flyers, identity systems, and editorial posters will
+              appear in this showcase carousel as new editions are released.
             </p>
-            <button
-              type="button"
-              data-testid="empty-add-project-button"
-              onClick={() => openManager({ mode: 'create' })}
-              className="mt-6 inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-ink px-5 py-2.5 text-xs font-medium text-canvas transition-colors duration-150 hover:bg-accent hover:text-accent-ink cursor-pointer"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>Add Project</span>
-            </button>
           </div>
         ) : (
           <>
@@ -647,7 +547,6 @@ export function GraphicDesignSection({
                           aria-label={`Inspect graphic design ${slideNumber}: ${slide.piece.title}`}
                           className="flex h-full w-full flex-col text-left cursor-pointer focus-visible:outline-offset-[-2px]"
                         >
-                          {/* Uniform 4:5 image stage with object-fit: cover & fallback */}
                           <div className="relative aspect-[4/5] w-full overflow-hidden border-b border-hairline bg-canvas">
                             <DesignArtworkImage
                               piece={slide.piece}
@@ -667,7 +566,6 @@ export function GraphicDesignSection({
                             </div>
                           </div>
 
-                          {/* Editorial card metadata */}
                           <div className="flex flex-1 flex-col justify-between p-5">
                             <div>
                               <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-ink-muted">
@@ -742,7 +640,7 @@ export function GraphicDesignSection({
         )}
       </div>
 
-      {/* Enlarged Artwork Preview Lightbox */}
+      {/* Enlarged Artwork Preview Lightbox (Visitor Read-Only) */}
       <AnimatePresence>
         {lightboxPiece && lightboxIndex !== null && (
           <motion.div
@@ -781,21 +679,6 @@ export function GraphicDesignSection({
                 </p>
 
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    data-testid="lightbox-edit-button"
-                    onClick={() => {
-                      const target = lightboxPiece;
-                      setLightboxIndex(null);
-                      openManager({ mode: 'edit', piece: target });
-                    }}
-                    aria-label="Edit this graphic design"
-                    className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-hairline bg-elevated px-3 text-xs font-medium text-ink-secondary transition-colors duration-150 hover:border-accent hover:text-ink cursor-pointer"
-                  >
-                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">Edit</span>
-                  </button>
-
                   {total > 1 && (
                     <>
                       <button
@@ -858,17 +741,6 @@ export function GraphicDesignSection({
           </motion.div>
         )}
       </AnimatePresence>
-
-      {/* Discreet Design Management Interface Modal */}
-      <DesignManagerModal
-        isOpen={isManagerOpen}
-        initialIntent={managerIntent}
-        items={items}
-        onClose={() => setIsManagerOpen(false)}
-        onCreated={handleDesignCreated}
-        onUpdated={handleDesignUpdated}
-        onDeleted={handleDesignDeleted}
-      />
     </section>
   );
 }

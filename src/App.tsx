@@ -1,6 +1,7 @@
 import { MotionConfig } from 'motion/react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AboutSection } from './components/AboutSection';
+import { AdminDashboard } from './components/AdminDashboard';
 import { CaseStudyModal } from './components/CaseStudyModal';
 import { CertificationsSection } from './components/CertificationsSection';
 import { ContactSection } from './components/ContactSection';
@@ -11,8 +12,10 @@ import { HeroSection } from './components/HeroSection';
 import { JournalSection } from './components/JournalSection';
 import { Navbar } from './components/Navbar';
 import { SelectedProjectsSection } from './components/SelectedProjectsSection';
-import { SELECTED_PROJECTS } from './data/portfolioData';
+import type { CertificateItem, TechProjectItem } from './data/portfolioData';
 import { usePortfolioMotion } from './hooks/usePortfolioMotion';
+import { fetchCertificates, fetchProjects } from './utils/cmsStorage';
+import { downloadBukarrCv } from './utils/cvPdf';
 import { getProjectBySlug } from './utils/portfolio';
 import {
   applyThemeToDocument,
@@ -32,13 +35,30 @@ const OBSERVED_SECTIONS = [
   'contact',
 ];
 
+function isAdminPath(pathname: string): boolean {
+  return pathname === '/admin' || pathname.startsWith('/admin/');
+}
+
 export default function App() {
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
   const [selectedProjectSlug, setSelectedProjectSlug] = useState<string | null>(
     null
   );
-  const [isLightboxOpen, setIsLightboxOpen] = useState(false);
+  const [isDesignLightboxOpen, setIsDesignLightboxOpen] = useState(false);
+  const [isCertLightboxOpen, setIsCertLightboxOpen] = useState(false);
   const [isJournalOpen, setIsJournalOpen] = useState(false);
   const [activeSection, setActiveSection] = useState<string>('about');
+
+  const [projects, setProjects] = useState<TechProjectItem[]>([]);
+  const [isLoadingProjects, setIsLoadingProjects] = useState(true);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
+
+  const [certificates, setCertificates] = useState<CertificateItem[]>([]);
+  const [isLoadingCerts, setIsLoadingCerts] = useState(true);
+  const [certsError, setCertsError] = useState<string | null>(null);
+
   const [theme, setTheme] = useState<ThemeMode>(() => {
     if (typeof window === 'undefined') {
       return 'dark';
@@ -51,6 +71,16 @@ export default function App() {
   });
   const nameInputRef = useRef<HTMLInputElement | null>(null);
 
+  const isAdminRoute = isAdminPath(pathname);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setPathname(window.location.pathname);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   useEffect(() => {
     applyThemeToDocument(theme);
     try {
@@ -60,23 +90,67 @@ export default function App() {
     }
   }, [theme]);
 
+  const loadProjects = useCallback(async () => {
+    setIsLoadingProjects(true);
+    setProjectsError(null);
+    try {
+      const loaded = await fetchProjects();
+      setProjects(loaded);
+    } catch (err) {
+      setProjectsError(
+        err instanceof Error ? err.message : 'Unable to load tech projects.'
+      );
+    } finally {
+      setIsLoadingProjects(false);
+    }
+  }, []);
+
+  const loadCertificates = useCallback(async () => {
+    setIsLoadingCerts(true);
+    setCertsError(null);
+    try {
+      const loaded = await fetchCertificates();
+      setCertificates(loaded);
+    } catch (err) {
+      setCertsError(
+        err instanceof Error ? err.message : 'Unable to load certificates.'
+      );
+    } finally {
+      setIsLoadingCerts(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isAdminRoute) {
+      void loadProjects();
+      void loadCertificates();
+    }
+  }, [isAdminRoute, loadProjects, loadCertificates]);
+
   const handleToggleTheme = () => {
     setTheme((prev) => getNextTheme(prev));
   };
 
-  const selectedProject = getProjectBySlug(
-    SELECTED_PROJECTS,
-    selectedProjectSlug
-  );
+  const handleReturnHome = () => {
+    if (typeof window !== 'undefined') {
+      window.history.pushState({}, '', '/');
+      setPathname('/');
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  };
+
+  const selectedProject = getProjectBySlug(projects, selectedProjectSlug);
 
   const isAnyOverlayOpen =
-    Boolean(selectedProject) || isLightboxOpen || isJournalOpen;
+    Boolean(selectedProject) ||
+    isDesignLightboxOpen ||
+    isCertLightboxOpen ||
+    isJournalOpen;
 
   const { scrollToTarget } = usePortfolioMotion({
-    isOverlayOpen: isAnyOverlayOpen,
+    isOverlayOpen: isAnyOverlayOpen || isAdminRoute,
   });
 
-  // Dynamic canonical URL and OpenGraph URL resolution for SPA runtime
   useEffect(() => {
     const canonicalUrl = window.location.origin + window.location.pathname;
     let canonicalLink = document.querySelector<HTMLLinkElement>(
@@ -98,9 +172,11 @@ export default function App() {
       document.head.appendChild(ogUrlMeta);
     }
     ogUrlMeta.content = canonicalUrl;
-  }, []);
+  }, [pathname]);
 
   useEffect(() => {
+    if (isAdminRoute) return;
+
     const elements = OBSERVED_SECTIONS.map((id) =>
       document.getElementById(id)
     ).filter((el): el is HTMLElement => el !== null);
@@ -130,7 +206,7 @@ export default function App() {
     }
 
     return () => observer.disconnect();
-  }, []);
+  }, [isAdminRoute]);
 
   const handleNavigateSection = (sectionId: string) => {
     scrollToTarget(sectionId);
@@ -142,6 +218,26 @@ export default function App() {
       nameInputRef.current?.focus({ preventScroll: true });
     }, 450);
   };
+
+  const handleDownloadCv = () => {
+    downloadBukarrCv({ projects, certifications: certificates });
+  };
+
+  if (isAdminRoute) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <AdminDashboard
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          onReturnHome={handleReturnHome}
+          onPublicPortfolioRefresh={() => {
+            void loadProjects();
+            void loadCertificates();
+          }}
+        />
+      </MotionConfig>
+    );
+  }
 
   return (
     <MotionConfig reducedMotion="user">
@@ -165,17 +261,30 @@ export default function App() {
           <HeroSection
             onNavigateSection={handleNavigateSection}
             onContactClick={handleContactClick}
+            onDownloadCv={handleDownloadCv}
           />
 
-          <AboutSection />
+          <AboutSection onDownloadCv={handleDownloadCv} />
 
-          <SelectedProjectsSection onSelectProject={setSelectedProjectSlug} />
+          <SelectedProjectsSection
+            projects={projects}
+            isLoading={isLoadingProjects}
+            error={projectsError}
+            onRetry={() => void loadProjects()}
+            onSelectProject={setSelectedProjectSlug}
+          />
 
-          <GraphicDesignSection onLightboxChange={setIsLightboxOpen} />
+          <GraphicDesignSection onLightboxChange={setIsDesignLightboxOpen} />
 
           <ExperienceSection />
 
-          <CertificationsSection />
+          <CertificationsSection
+            certificates={certificates}
+            isLoading={isLoadingCerts}
+            error={certsError}
+            onRetry={() => void loadCertificates()}
+            onLightboxChange={setIsCertLightboxOpen}
+          />
 
           <JournalSection onReaderChange={setIsJournalOpen} />
 
@@ -185,6 +294,7 @@ export default function App() {
         <Footer onNavigateSection={handleNavigateSection} />
 
         <CaseStudyModal
+          projects={projects}
           project={selectedProject}
           onSelectProject={setSelectedProjectSlug}
           onClose={() => setSelectedProjectSlug(null)}

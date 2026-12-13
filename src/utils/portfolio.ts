@@ -1,8 +1,8 @@
 import type {
-  FeaturedProject,
   GraphicDesignPiece,
   JournalEntry,
   JournalTopic,
+  TechProjectItem,
 } from '../data/portfolioData';
 
 export interface ContactFormInput {
@@ -34,9 +34,9 @@ export interface VirtualCarouselSlide {
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function getProjectBySlug(
-  projects: FeaturedProject[],
+  projects: TechProjectItem[],
   slug: string | null
-): FeaturedProject | null {
+): TechProjectItem | null {
   if (!slug) {
     return null;
   }
@@ -44,7 +44,7 @@ export function getProjectBySlug(
 }
 
 export function getAdjacentProjectSlugs(
-  projects: FeaturedProject[],
+  projects: TechProjectItem[],
   currentSlug: string | null
 ): { prevSlug: string | null; nextSlug: string | null } {
   if (!currentSlug || projects.length === 0) {

@@ -7,7 +7,11 @@ import {
 } from '../data/portfolioData';
 import { downloadBukarrCv } from '../utils/cvPdf';
 
-export function AboutSection() {
+interface AboutSectionProps {
+  onDownloadCv?: () => void;
+}
+
+export function AboutSection({ onDownloadCv }: AboutSectionProps) {
   const coreDisciplines = CORE_ROLES.map((role) => role.title).join(' · ');
 
   return (
@@ -84,7 +88,9 @@ export function AboutSection() {
               <div className="mt-5 border-t border-hairline pt-5">
                 <button
                   type="button"
-                  onClick={downloadBukarrCv}
+                  onClick={() =>
+                    onDownloadCv ? onDownloadCv() : downloadBukarrCv()
+                  }
                   data-testid="about-download-cv"
                   className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-accent/70 bg-elevated px-4 py-2 text-xs font-medium text-ink transition-all duration-150 hover:bg-accent hover:text-accent-ink active:scale-[0.98] cursor-pointer"
                 >

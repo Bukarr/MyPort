@@ -1,13 +1,18 @@
 import {
   ABOUT_JOURNEY,
-  CERTIFICATIONS_AND_RECOGNITION,
   CORE_ROLES,
   DIRECT_CHANNELS,
   EXPERIENCE_TIMELINE,
   GROWING_INTERESTS,
   PROFILE,
-  SELECTED_PROJECTS,
+  type CertificateItem,
+  type TechProjectItem,
 } from '../data/portfolioData';
+
+export interface CvDynamicData {
+  projects?: TechProjectItem[];
+  certifications?: CertificateItem[];
+}
 
 interface PdfTextLine {
   text: string;
@@ -47,7 +52,6 @@ function escapePdfLiteral(value: string): string {
 function wrapText(text: string, fontSize: number, maxWidth: number): string[] {
   const safe = toAsciiPdfSafe(text).trim();
   if (!safe) return [''];
-  // Approximate average Helvetica glyph width (~0.51 * fontSize)
   const approxCharWidth = fontSize * 0.51;
   const maxChars = Math.max(24, Math.floor(maxWidth / approxCharWidth));
   const words = safe.split(/\s+/);
@@ -67,8 +71,10 @@ function wrapText(text: string, fontSize: number, maxWidth: number): string[] {
   return lines;
 }
 
-function buildCvLines(): PdfTextLine[] {
+function buildCvLines(dynamicData: CvDynamicData = {}): PdfTextLine[] {
   const lines: PdfTextLine[] = [];
+  const projects = dynamicData.projects ?? [];
+  const certifications = dynamicData.certifications ?? [];
 
   const pushWrapped = (
     text: string,
@@ -179,42 +185,50 @@ function buildCvLines(): PdfTextLine[] {
     { size: 8.8, gapBefore: 4 }
   );
 
-  // Selected Projects
-  pushSectionHeading('Selected Projects');
-  for (const project of SELECTED_PROJECTS) {
-    pushWrapped(`${project.title} (${project.categoryLabel}) - ${project.role}`, {
-      font: 'F2',
-      size: 9.5,
-      gapBefore: 3,
-    });
-    pushWrapped(project.tagline, { size: 8.8 });
-    pushWrapped(`Stack: ${project.technologies.join(', ')}`, {
-      size: 8.5,
-      indent: 8,
-    });
-    if (project.liveUrl || project.repoUrl) {
-      pushWrapped(
-        [project.liveUrl, project.repoUrl].filter(Boolean).join(' | '),
-        { size: 8.3, indent: 8 }
-      );
+  // Selected Projects (dynamically included if published)
+  if (projects.length > 0) {
+    pushSectionHeading('Selected Projects');
+    for (const project of projects) {
+      pushWrapped(`${project.title} (${project.categoryLabel}) - ${project.role}`, {
+        font: 'F2',
+        size: 9.5,
+        gapBefore: 3,
+      });
+      pushWrapped(project.tagline || project.overview, { size: 8.8 });
+      if (project.technologies.length > 0) {
+        pushWrapped(`Stack: ${project.technologies.join(', ')}`, {
+          size: 8.5,
+          indent: 8,
+        });
+      }
+      if (project.liveUrl || project.repoUrl) {
+        pushWrapped(
+          [project.liveUrl, project.repoUrl].filter(Boolean).join(' | '),
+          { size: 8.3, indent: 8 }
+        );
+      }
     }
   }
 
-  // Certifications & Recognition
-  pushSectionHeading('Certifications & Recognition');
-  for (const cert of CERTIFICATIONS_AND_RECOGNITION) {
-    const suffix = cert.period ? ` (${cert.period})` : '';
-    pushWrapped(`- ${cert.title} - ${cert.issuer}${suffix}`, {
-      size: 8.8,
-      indent: 6,
-    });
+  // Certifications & Recognition (dynamically included if published)
+  if (certifications.length > 0) {
+    pushSectionHeading('Certifications & Recognition');
+    for (const cert of certifications) {
+      const suffix = cert.issueDate ? ` (${cert.issueDate})` : '';
+      pushWrapped(`- ${cert.title} - ${cert.issuer}${suffix}`, {
+        size: 8.8,
+        indent: 6,
+      });
+    }
   }
 
   return lines;
 }
 
-export function generateBukarrCvPdfBytes(): Uint8Array {
-  const lines = buildCvLines();
+export function generateBukarrCvPdfBytes(
+  dynamicData: CvDynamicData = {}
+): Uint8Array {
+  const lines = buildCvLines(dynamicData);
   const pageStreams: string[] = [];
   let commands: string[] = [];
   let y = TOP_Y;
@@ -259,9 +273,6 @@ export function generateBukarrCvPdfBytes(): Uint8Array {
   }
   flushPage();
 
-  // Assemble PDF objects:
-  // 1 = Catalog, 2 = Pages, 3 = F1 (Helvetica), 4 = F2 (Helvetica-Bold),
-  // then pairs of (Page object, Content stream object)
   const objects: string[] = [];
   const pageCount = pageStreams.length;
   const pageObjNumbers: number[] = [];
@@ -317,12 +328,12 @@ export function generateBukarrCvPdfBytes(): Uint8Array {
   return encoder.encode(fullPdf);
 }
 
-export function downloadBukarrCv(): void {
+export function downloadBukarrCv(dynamicData?: CvDynamicData): void {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return;
   }
 
-  const pdfBytes = generateBukarrCvPdfBytes();
+  const pdfBytes = generateBukarrCvPdfBytes(dynamicData);
   const blob = new Blob([pdfBytes.slice()], { type: 'application/pdf' });
   const url = window.URL.createObjectURL(blob);
 

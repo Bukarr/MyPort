@@ -6,31 +6,46 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect } from 'react';
-import {
-  SELECTED_PROJECTS,
-  type FeaturedProject,
-} from '../data/portfolioData';
+import { useEffect, useState } from 'react';
+import type { TechProjectItem } from '../data/portfolioData';
+import { getPrimaryProjectImage } from '../utils/cmsValidation';
 import { getAdjacentProjectSlugs, getProjectBySlug } from '../utils/portfolio';
 import { EditorialMediaFrame } from './EditorialMediaFrame';
 
 interface CaseStudyModalProps {
-  project: FeaturedProject | null;
+  projects: TechProjectItem[];
+  project: TechProjectItem | null;
   onSelectProject: (slug: string) => void;
   onClose: () => void;
 }
 
 export function CaseStudyModal({
+  projects,
   project,
   onSelectProject,
   onClose,
 }: CaseStudyModalProps) {
+  const [activeImageId, setActiveImageId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!project) {
+      setActiveImageId(null);
+      return;
+    }
+    const primary = getPrimaryProjectImage(project.images);
+    setActiveImageId(primary?.id ?? null);
+  }, [project]);
+
   const { prevSlug, nextSlug } = getAdjacentProjectSlugs(
-    SELECTED_PROJECTS,
+    projects,
     project?.slug ?? null
   );
-  const prevProject = getProjectBySlug(SELECTED_PROJECTS, prevSlug);
-  const nextProject = getProjectBySlug(SELECTED_PROJECTS, nextSlug);
+  const prevProject = getProjectBySlug(projects, prevSlug);
+  const nextProject = getProjectBySlug(projects, nextSlug);
+
+  const activeImage =
+    project?.images.find((img) => img.id === activeImageId) ??
+    (project ? getPrimaryProjectImage(project.images) : null);
 
   useEffect(() => {
     if (!project) {
@@ -96,14 +111,67 @@ export function CaseStudyModal({
               </button>
             </div>
 
-            <div className="aspect-[16/9] w-full border-b border-hairline">
-              <EditorialMediaFrame
-                imageUrl={project.imageUrl}
-                imageAlt={project.imageAlt}
-                diagramVariant={project.diagramVariant}
-                title={project.title}
-                className="h-full w-full"
-              />
+            <div className="border-b border-hairline bg-canvas">
+              <div className="aspect-[16/9] w-full">
+                {activeImage ? (
+                  <img
+                    src={activeImage.imageUrl}
+                    alt={activeImage.alt || project.title}
+                    className="h-full w-full object-contain bg-canvas p-2"
+                  />
+                ) : (
+                  <EditorialMediaFrame
+                    diagramVariant={project.diagramVariant}
+                    forceDiagram
+                    title={project.title}
+                    className="h-full w-full"
+                  />
+                )}
+              </div>
+
+              {activeImage?.caption && (
+                <p className="border-t border-hairline/70 px-6 py-2.5 font-mono text-[11px] text-ink-muted">
+                  {activeImage.caption}
+                </p>
+              )}
+
+              {project.images.length > 1 && (
+                <div
+                  role="tablist"
+                  aria-label="Project screenshots"
+                  className="flex flex-wrap items-center gap-2.5 border-t border-hairline px-6 py-3 bg-surface/70"
+                >
+                  {project.images.map((img, idx) => {
+                    const isSelected = activeImage?.id === img.id;
+                    return (
+                      <button
+                        key={img.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isSelected}
+                        aria-label={`View screenshot ${idx + 1}${img.isPrimary ? ' (primary)' : ''}`}
+                        onClick={() => setActiveImageId(img.id)}
+                        className={`relative h-14 w-20 overflow-hidden rounded-lg border transition-all duration-150 cursor-pointer ${
+                          isSelected
+                            ? 'border-accent ring-1 ring-accent'
+                            : 'border-hairline opacity-75 hover:opacity-100'
+                        }`}
+                      >
+                        <img
+                          src={img.imageUrl}
+                          alt={img.alt}
+                          className="h-full w-full object-cover"
+                        />
+                        {img.isPrimary && (
+                          <span className="absolute right-1 bottom-1 rounded bg-[#0B111A]/85 px-1 py-0.5 font-mono text-[9px] text-[#F2F0E9]">
+                            Main
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="p-6 md:p-8">
@@ -134,34 +202,38 @@ export function CaseStudyModal({
                 </div>
               </div>
 
-              <div className="mt-7 border-t border-hairline pt-6">
-                <h3 className="font-mono text-xs text-accent">
-                  Key Highlights
-                </h3>
-                <ul className="mt-3 space-y-2.5">
-                  {project.highlights.map((item) => (
-                    <li
-                      key={item}
-                      className="flex items-start gap-3 text-sm text-ink-secondary"
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="mt-2 h-1 w-1 shrink-0 bg-accent"
-                      />
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+              {project.highlights.length > 0 && (
+                <div className="mt-7 border-t border-hairline pt-6">
+                  <h3 className="font-mono text-xs text-accent">
+                    Key Highlights
+                  </h3>
+                  <ul className="mt-3 space-y-2.5">
+                    {project.highlights.map((item) => (
+                      <li
+                        key={item}
+                        className="flex items-start gap-3 text-sm text-ink-secondary"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="mt-2 h-1 w-1 shrink-0 bg-accent"
+                        />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
-              <div className="mt-7 border-t border-hairline pt-6">
-                <h3 className="font-mono text-xs text-accent">
-                  Technologies
-                </h3>
-                <p className="mt-2 font-mono text-xs leading-relaxed text-ink">
-                  {project.technologies.join(' · ')}
-                </p>
-              </div>
+              {project.technologies.length > 0 && (
+                <div className="mt-7 border-t border-hairline pt-6">
+                  <h3 className="font-mono text-xs text-accent">
+                    Technologies
+                  </h3>
+                  <p className="mt-2 font-mono text-xs leading-relaxed text-ink">
+                    {project.technologies.join(' · ')}
+                  </p>
+                </div>
+              )}
 
               {(project.liveUrl || project.repoUrl) && (
                 <div className="mt-7 flex flex-wrap items-center gap-3 border-t border-hairline pt-6">
@@ -190,8 +262,7 @@ export function CaseStudyModal({
                 </div>
               )}
 
-              {/* Sequential Case-Study Stepping */}
-              {prevProject && nextProject && (
+              {projects.length > 1 && prevProject && nextProject && (
                 <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-6">
                   <button
                     type="button"

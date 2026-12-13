@@ -1,4 +1,5 @@
 import { ArrowDownRight, ArrowRight, Download } from 'lucide-react';
+import { PROFILE_MEDIA } from '../data/mediaAssets';
 import {
   CORE_ROLES,
   GROWING_INTERESTS,
@@ -10,11 +11,13 @@ import { EditorialMediaFrame } from './EditorialMediaFrame';
 interface HeroSectionProps {
   onNavigateSection: (sectionId: string) => void;
   onContactClick: () => void;
+  onDownloadCv?: () => void;
 }
 
 export function HeroSection({
   onNavigateSection,
   onContactClick,
+  onDownloadCv,
 }: HeroSectionProps) {
   const interestsSummary = GROWING_INTERESTS.map((item) => item.title).join(
     ' · '
@@ -92,7 +95,7 @@ export function HeroSection({
 
               <button
                 type="button"
-                onClick={downloadBukarrCv}
+                onClick={() => (onDownloadCv ? onDownloadCv() : downloadBukarrCv())}
                 data-testid="hero-download-cv"
                 className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-hairline bg-surface px-5 py-2.5 text-sm font-medium text-ink whitespace-nowrap shrink-0 transition-all duration-150 hover:border-accent hover:text-accent active:scale-[0.98] cursor-pointer"
               >
@@ -116,7 +119,7 @@ export function HeroSection({
               <div className="relative min-h-[260px] flex-1 overflow-hidden lg:min-h-[340px]">
                 <div data-hero-parallax className="h-[108%] w-full -translate-y-[4%]">
                   <EditorialMediaFrame
-                    imageUrl={PROFILE.heroVisual.imageUrl}
+                    imageUrl={PROFILE_MEDIA.heroStudio.src}
                     imageAlt={PROFILE.heroVisual.imageAlt}
                     priority
                     width={1200}
