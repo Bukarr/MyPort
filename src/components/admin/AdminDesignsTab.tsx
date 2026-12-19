@@ -1,5 +1,7 @@
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Check,
   ImagePlus,
   Loader2,
@@ -23,12 +25,14 @@ import {
 import {
   createAdminDesign,
   deleteAdminDesign,
+  reorderAdminDesigns,
   updateAdminDesign,
 } from '../../utils/cmsStorage';
 import {
   mergeItemOnCreate,
   mergeItemOnUpdate,
   removeItemById,
+  reorderListItems,
 } from '../../utils/cmsValidation';
 import {
   formatFileSize,
@@ -234,6 +238,24 @@ export function AdminDesignsTab({
       });
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleMove = async (index: number, direction: -1 | 1) => {
+    const reordered = reorderListItems(items, index, direction);
+    if (reordered === items) return;
+    onItemsChange(reordered);
+    try {
+      const saved = await reorderAdminDesigns(reordered.map((item) => item.id));
+      onItemsChange(saved);
+      onNotify({ type: 'success', message: 'Design order updated.' });
+    } catch (err) {
+      onItemsChange(items);
+      onNotify({
+        type: 'error',
+        message:
+          err instanceof Error ? err.message : 'Unable to reorder designs.',
+      });
     }
   };
 
@@ -631,6 +653,30 @@ export function AdminDesignsTab({
                     </>
                   ) : (
                     <>
+                      {items.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            data-testid={`admin-move-up-design-${piece.id}`}
+                            aria-label={`Move ${piece.title} up`}
+                            onClick={() => void handleMove(idx, -1)}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-hairline bg-surface text-ink transition-colors hover:border-accent cursor-pointer disabled:opacity-40"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === items.length - 1}
+                            data-testid={`admin-move-down-design-${piece.id}`}
+                            aria-label={`Move ${piece.title} down`}
+                            onClick={() => void handleMove(idx, 1)}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-hairline bg-surface text-ink transition-colors hover:border-accent cursor-pointer disabled:opacity-40"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         aria-label={`Edit ${piece.title}`}

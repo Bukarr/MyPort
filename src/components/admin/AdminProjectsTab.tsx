@@ -26,6 +26,7 @@ import {
 import {
   createAdminProject,
   deleteAdminProject,
+  reorderAdminProjects,
   updateAdminProject,
 } from '../../utils/cmsStorage';
 import {
@@ -36,6 +37,7 @@ import {
   parseTagList,
   removeItemById,
   removeProjectImageById,
+  reorderListItems,
   reorderProjectImages,
   setPrimaryProjectImage,
   validateProjectFormInput,
@@ -329,6 +331,31 @@ export function AdminProjectsTab({
       });
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleMoveProject = async (index: number, direction: -1 | 1) => {
+    const reordered = reorderListItems(items, index, direction);
+    if (reordered === items) return;
+    onItemsChange(
+      reordered.map((item, i) => ({
+        ...item,
+        index: String(i + 1).padStart(2, '0'),
+      }))
+    );
+    try {
+      const saved = await reorderAdminProjects(
+        reordered.map((item) => item.id)
+      );
+      onItemsChange(saved);
+      onNotify({ type: 'success', message: 'Project order updated.' });
+    } catch (err) {
+      onItemsChange(items);
+      onNotify({
+        type: 'error',
+        message:
+          err instanceof Error ? err.message : 'Unable to reorder projects.',
+      });
     }
   };
 
@@ -1050,6 +1077,30 @@ export function AdminProjectsTab({
                     </>
                   ) : (
                     <>
+                      {items.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            data-testid={`admin-move-up-project-${project.id}`}
+                            aria-label={`Move ${project.title} up`}
+                            onClick={() => void handleMoveProject(idx, -1)}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-hairline bg-surface text-ink transition-colors hover:border-accent cursor-pointer disabled:opacity-40"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === items.length - 1}
+                            data-testid={`admin-move-down-project-${project.id}`}
+                            aria-label={`Move ${project.title} down`}
+                            onClick={() => void handleMoveProject(idx, 1)}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-hairline bg-surface text-ink transition-colors hover:border-accent cursor-pointer disabled:opacity-40"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         aria-label={`Edit ${project.title}`}

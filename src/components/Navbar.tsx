@@ -11,6 +11,7 @@ import type { ThemeMode } from '../utils/theme';
 
 interface NavbarProps {
   activeSection: string;
+  visibleSectionIds?: string[];
   theme: ThemeMode;
   onToggleTheme: () => void;
   onNavigateSection: (sectionId: string) => void;
@@ -32,11 +33,20 @@ const MOBILE_NAV_LINKS = [
 
 export function Navbar({
   activeSection,
+  visibleSectionIds,
   theme,
   onToggleTheme,
   onNavigateSection,
   onContactClick,
 }: NavbarProps) {
+  const visibleSet = visibleSectionIds ? new Set(visibleSectionIds) : null;
+  const filteredNavLinks = visibleSet
+    ? NAV_LINKS.filter((link) => visibleSet.has(link.id))
+    : NAV_LINKS;
+  const filteredMobileNavLinks = visibleSet
+    ? MOBILE_NAV_LINKS.filter((link) => visibleSet.has(link.id))
+    : MOBILE_NAV_LINKS;
+
   const [mobileOpen, setMobileOpen] = useState(false);
   const prefersReducedMotion = useReducedMotion();
   const { scrollYProgress } = useScroll();
@@ -99,7 +109,7 @@ export function Navbar({
           aria-label="Primary navigation"
           className="hidden md:flex items-center gap-7 lg:gap-8"
         >
-          {NAV_LINKS.map((link) => {
+          {filteredNavLinks.map((link) => {
             const isActive = activeSection === link.id;
             return (
               <a
@@ -199,7 +209,7 @@ export function Navbar({
             className="border-t border-hairline bg-canvas px-6 py-5 md:hidden"
           >
             <div className="flex flex-col gap-1">
-              {MOBILE_NAV_LINKS.map((link) => (
+              {filteredMobileNavLinks.map((link) => (
                 <a
                   key={link.id}
                   href={link.href}

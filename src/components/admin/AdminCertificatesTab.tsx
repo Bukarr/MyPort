@@ -1,5 +1,7 @@
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Award,
   Check,
   ExternalLink,
@@ -25,12 +27,14 @@ import {
 import {
   createAdminCertificate,
   deleteAdminCertificate,
+  reorderAdminCertificates,
   updateAdminCertificate,
 } from '../../utils/cmsStorage';
 import {
   mergeItemOnCreate,
   mergeItemOnUpdate,
   removeItemById,
+  reorderListItems,
   validateCertificateFormInput,
   type CertificateFormErrors,
 } from '../../utils/cmsValidation';
@@ -249,6 +253,28 @@ export function AdminCertificatesTab({
       });
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleMove = async (index: number, direction: -1 | 1) => {
+    const reordered = reorderListItems(items, index, direction);
+    if (reordered === items) return;
+    onItemsChange(reordered);
+    try {
+      const saved = await reorderAdminCertificates(
+        reordered.map((item) => item.id)
+      );
+      onItemsChange(saved);
+      onNotify({ type: 'success', message: 'Certificate order updated.' });
+    } catch (err) {
+      onItemsChange(items);
+      onNotify({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unable to reorder certificates.',
+      });
     }
   };
 
@@ -685,7 +711,7 @@ export function AdminCertificatesTab({
         </div>
       ) : (
         <ul className="mt-6 space-y-3" data-testid="admin-certs-list">
-          {items.map((cert) => {
+          {items.map((cert, idx) => {
             const isConfirming = confirmDeleteId === cert.id;
             const isDeleting = deletingId === cert.id;
             return (
@@ -747,6 +773,30 @@ export function AdminCertificatesTab({
                     </>
                   ) : (
                     <>
+                      {items.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            data-testid={`admin-move-up-cert-${cert.id}`}
+                            aria-label={`Move ${cert.title} up`}
+                            onClick={() => void handleMove(idx, -1)}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-hairline bg-surface text-ink transition-colors hover:border-accent cursor-pointer disabled:opacity-40"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === items.length - 1}
+                            data-testid={`admin-move-down-cert-${cert.id}`}
+                            aria-label={`Move ${cert.title} down`}
+                            onClick={() => void handleMove(idx, 1)}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-hairline bg-surface text-ink transition-colors hover:border-accent cursor-pointer disabled:opacity-40"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         aria-label={`Edit ${cert.title}`}

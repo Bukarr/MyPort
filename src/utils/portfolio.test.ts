@@ -16,6 +16,7 @@ import {
 } from '../data/portfolioData';
 import {
   buildCertificateRecord,
+  buildCustomCvRecord,
   buildDesignRecord,
   buildDisplayPictureRecord,
   buildJournalRecord,
@@ -26,23 +27,30 @@ import {
   verifyPasscode,
 } from './cmsStorage';
 import {
+  buildDesignShareUrl,
   buildJournalShareUrl,
+  buildProjectShareUrl,
   decodeJournalFromHash,
   extractJournalSlugFromPath,
+  extractShareParams,
   getPrimaryProjectImage,
   isValidOptionalHttpUrl,
+  MAX_CV_BYTES,
   normalizeProjectImages,
   parseHighlightList,
   parseParagraphs,
   parseTagList,
   removeProjectImageById,
+  reorderListItems,
   reorderProjectImages,
   setPrimaryProjectImage,
   validateAdminPasswordStrength,
   validateCertificateFormInput,
   validateJournalFormInput,
+  validatePortfolioBackupSnapshot,
   validateProjectFormInput,
 } from './cmsValidation';
+import { parseInlineMarkdown, parseRichArticleBlocks } from './richText';
 import { generateBukarrCvPdfBytes } from './cvPdf';
 import {
   computeTargetDimensions,
@@ -633,4 +641,91 @@ test('theme helpers resolve stored preference, toggle mode, and match meta color
   assert.equal(getNextTheme('dark'), 'light');
   assert.equal(getThemeMetaColor('dark'), '#0B111A');
   assert.equal(getThemeMetaColor('light'), '#F4F2EC');
+});
+
+test('rich text parser handles headings, inline formatting, lists, quotes, and blocks unsafe links', () => {
+  const inline = parseInlineMarkdown(
+    'Use **bold**, *italic*, `npm run build`, [docs](https://example.com), and [bad](javascript:alert(1)).'
+  );
+  assert.ok(inline.some((t) => t.type === 'bold' && t.value === 'bold'));
+  assert.ok(inline.some((t) => t.type === 'italic' && t.value === 'italic'));
+  assert.ok(inline.some((t) => t.type === 'code' && t.value === 'npm run build'));
+  assert.ok(
+    inline.some((t) => t.type === 'link' && t.href === 'https://example.com')
+  );
+  assert.equal(
+    inline.some((t) => t.type === 'link' && t.href.startsWith('javascript:')),
+    false
+  );
+
+  const blocks = parseRichArticleBlocks([
+    '## Main Section',
+    '### Sub Section',
+    '> Empathy first.',
+    '- Point A\n- Point B',
+    'Closing note.',
+  ]);
+  assert.deepEqual(
+    blocks.map((b) => b.type),
+    ['h2', 'h3', 'blockquote', 'ul', 'paragraph']
+  );
+  assert.equal(blocks[3].type === 'ul' ? blocks[3].items.length : 0, 2);
+});
+
+test('backup snapshot validator, custom CV record builder, reorder helper, and share URL helpers work cleanly', () => {
+  const samplePdf = 'data:application/pdf;base64,JVBERi0xLjQK';
+  const cv = buildCustomCvRecord({
+    fileName: 'Abubakar-CV.pdf',
+    dataUrl: samplePdf,
+    byteSize: 120_000,
+  });
+  assert.equal(cv.id, 'custom-cv');
+  assert.equal(cv.fileName, 'Abubakar-CV.pdf');
+  assert.throws(() =>
+    buildCustomCvRecord({
+      fileName: 'resume.txt',
+      dataUrl: samplePdf,
+      byteSize: 120_000,
+    })
+  );
+  assert.throws(() =>
+    buildCustomCvRecord({
+      fileName: 'huge.pdf',
+      dataUrl: samplePdf,
+      byteSize: MAX_CV_BYTES + 10,
+    })
+  );
+
+  const valid = validatePortfolioBackupSnapshot({
+    version: 1,
+    exportedAt: '2026-12-19T00:00:00.000Z',
+    designs: [makeMockDesign('d1', 'Flyer 1')],
+    certificates: [],
+    projects: [makeMockProject('syllabix', 'Syllabix')],
+    journal: [],
+    displayPicture: null,
+    customCv: cv,
+  });
+  assert.equal(valid.valid, true);
+  if (valid.valid) {
+    assert.equal(valid.snapshot.designs.length, 1);
+    assert.equal(valid.snapshot.customCv?.fileName, 'Abubakar-CV.pdf');
+  }
+
+  assert.equal(validatePortfolioBackupSnapshot({ version: 2 }).valid, false);
+  assert.equal(validatePortfolioBackupSnapshot(null).valid, false);
+
+  assert.deepEqual(reorderListItems(['a', 'b', 'c'], 2, -1), ['a', 'c', 'b']);
+  assert.deepEqual(reorderListItems(['a', 'b', 'c'], 0, -1), ['a', 'b', 'c']);
+
+  const projectUrl = buildProjectShareUrl('syllabix', 'https://bukarr.dev');
+  const designUrl = buildDesignShareUrl('design-123', 'https://bukarr.dev');
+  assert.equal(
+    extractShareParams(new URL(projectUrl).search).projectSlug,
+    'syllabix'
+  );
+  assert.equal(
+    extractShareParams(new URL(designUrl).search).designId,
+    'design-123'
+  );
 });

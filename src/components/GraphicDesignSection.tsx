@@ -1,6 +1,8 @@
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Image as ImageIcon,
   Loader2,
   Maximize2,
@@ -19,7 +21,8 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import type { GraphicDesignPiece } from '../data/portfolioData';
-import { fetchDesigns } from '../utils/cmsStorage';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { buildDesignShareUrl } from '../utils/cmsValidation';
 import {
   buildCarouselSlides,
   getRecenteredVirtualIndex,
@@ -32,6 +35,12 @@ const CARD_GAP_PX = 24;
 const AUTO_ADVANCE_MS = 4200;
 
 interface GraphicDesignSectionProps {
+  designs: GraphicDesignPiece[];
+  isLoading: boolean;
+  error: string | null;
+  onRetry: () => void;
+  initialOpenId?: string | null;
+  onClearInitialOpenId?: () => void;
   onLightboxChange?: (isOpen: boolean) => void;
 }
 
@@ -101,13 +110,15 @@ function DesignArtworkImage({
 }
 
 export function GraphicDesignSection({
+  designs: items,
+  isLoading: isLoadingGallery,
+  error: loadError,
+  onRetry,
+  initialOpenId,
+  onClearInitialOpenId,
   onLightboxChange,
 }: GraphicDesignSectionProps) {
   const prefersReducedMotion = useReducedMotion();
-
-  const [items, setItems] = useState<GraphicDesignPiece[]>([]);
-  const [isLoadingGallery, setIsLoadingGallery] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [virtualIndex, setVirtualIndex] = useState(0);
   const [instantSnap, setInstantSnap] = useState(false);
@@ -118,6 +129,7 @@ export function GraphicDesignSection({
   const [isDragging, setIsDragging] = useState(false);
   const [stridePx, setStridePx] = useState(380);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [copiedDesignLink, setCopiedDesignLink] = useState(false);
 
   const firstCardRef = useRef<HTMLDivElement | null>(null);
   const pointerStartRef = useRef<{
@@ -127,28 +139,19 @@ export function GraphicDesignSection({
   } | null>(null);
   const suppressNextClickRef = useRef(false);
 
-  const loadStoredDesigns = useCallback(async () => {
-    setIsLoadingGallery(true);
-    setLoadError(null);
-    try {
-      const loaded = await fetchDesigns();
-      setItems(loaded);
-      setInstantSnap(true);
-      setVirtualIndex(loaded.length >= CLONE_COUNT ? CLONE_COUNT : 0);
-    } catch (error) {
-      setLoadError(
-        error instanceof Error
-          ? error.message
-          : 'Unable to load graphic design projects.'
-      );
-    } finally {
-      setIsLoadingGallery(false);
-    }
-  }, []);
+  useEffect(() => {
+    setInstantSnap(true);
+    setVirtualIndex(items.length >= CLONE_COUNT ? CLONE_COUNT : 0);
+  }, [items.length]);
 
   useEffect(() => {
-    void loadStoredDesigns();
-  }, [loadStoredDesigns]);
+    if (!initialOpenId || items.length === 0) return;
+    const matchIndex = items.findIndex((piece) => piece.id === initialOpenId);
+    if (matchIndex !== -1) {
+      setLightboxIndex(matchIndex);
+      onClearInitialOpenId?.();
+    }
+  }, [initialOpenId, items, onClearInitialOpenId]);
 
   const total = items.length;
   const { slides: virtualSlides, usesClones, activeCloneCount } = useMemo(
@@ -163,6 +166,19 @@ export function GraphicDesignSection({
     lightboxIndex !== null && lightboxIndex < total
       ? items[lightboxIndex]
       : null;
+
+  useEffect(() => {
+    setCopiedDesignLink(false);
+  }, [lightboxPiece?.id]);
+
+  const handleCopyDesignLink = async (piece: GraphicDesignPiece) => {
+    const shareUrl = buildDesignShareUrl(piece.id);
+    const ok = await copyTextToClipboard(shareUrl);
+    if (ok) {
+      setCopiedDesignLink(true);
+      window.setTimeout(() => setCopiedDesignLink(false), 2400);
+    }
+  };
 
   useEffect(() => {
     onLightboxChange?.(lightboxIndex !== null);
@@ -459,7 +475,7 @@ export function GraphicDesignSection({
             <p className="text-sm text-ink-secondary">{loadError}</p>
             <button
               type="button"
-              onClick={() => void loadStoredDesigns()}
+              onClick={onRetry}
               className="mt-4 inline-flex min-h-[40px] items-center rounded-lg border border-hairline bg-elevated px-4 py-2 text-xs font-medium text-ink transition-colors hover:border-accent cursor-pointer"
             >
               Retry
@@ -679,6 +695,27 @@ export function GraphicDesignSection({
                 </p>
 
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="design-lightbox-copy-link"
+                    onClick={() => void handleCopyDesignLink(lightboxPiece)}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-hairline bg-elevated px-3 text-xs font-medium text-ink transition-colors duration-150 hover:border-accent hover:text-accent cursor-pointer"
+                  >
+                    {copiedDesignLink ? (
+                      <>
+                        <Check
+                          className="h-3.5 w-3.5 text-accent"
+                          aria-hidden="true"
+                        />
+                        <span>Link Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Copy Link</span>
+                      </>
+                    )}
+                  </button>
                   {total > 1 && (
                     <>
                       <button

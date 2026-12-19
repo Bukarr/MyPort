@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 export type DiagramVariant =
   | 'systems-blueprint'
@@ -165,13 +165,20 @@ export function EditorialMediaFrame({
   title,
   className = '',
 }: EditorialMediaFrameProps) {
+  const isDataUrl = Boolean(imageUrl && imageUrl.trim().startsWith('data:'));
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const [hasError, setHasError] = useState(false);
-  const [isLoaded, setIsLoaded] = useState(false);
+  const [isLoaded, setIsLoaded] = useState(() => Boolean(priority || isDataUrl));
 
   useEffect(() => {
     setHasError(false);
-    setIsLoaded(false);
-  }, [imageUrl]);
+    const el = imgRef.current;
+    if (priority || isDataUrl || (el && el.complete && el.naturalWidth > 0)) {
+      setIsLoaded(true);
+    } else {
+      setIsLoaded(false);
+    }
+  }, [imageUrl, isDataUrl, priority]);
 
   if (forceDiagram || !imageUrl || hasError) {
     return (
@@ -184,12 +191,13 @@ export function EditorialMediaFrame({
   return (
     <div className={`relative overflow-hidden bg-surface ${className}`}>
       <img
+        ref={imgRef}
         src={imageUrl}
         alt={imageAlt || title}
         width={width}
         height={height}
         loading={priority ? 'eager' : 'lazy'}
-        decoding="async"
+        decoding={priority || isDataUrl ? 'sync' : 'async'}
         fetchPriority={priority ? 'high' : 'auto'}
         referrerPolicy="no-referrer"
         onLoad={() => setIsLoaded(true)}

@@ -8,12 +8,23 @@ ScrollTrigger.config({ ignoreMobileResize: true });
 
 interface UsePortfolioMotionOptions {
   isOverlayOpen: boolean;
+  disabled?: boolean;
+  layoutKey?: string;
 }
 
-export function usePortfolioMotion({ isOverlayOpen }: UsePortfolioMotionOptions) {
+export function usePortfolioMotion({
+  isOverlayOpen,
+  disabled = false,
+  layoutKey = '',
+}: UsePortfolioMotionOptions) {
   const lenisRef = useRef<Lenis | null>(null);
+  const checkRevealsRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
+    if (disabled) {
+      return;
+    }
+
     const mm = gsap.matchMedia();
 
     // Core entrance, smooth wheel scrolling & scroll-triggered reveals
@@ -38,6 +49,9 @@ export function usePortfolioMotion({ isOverlayOpen }: UsePortfolioMotionOptions)
       gsap.ticker.add(tickerCallback);
       gsap.ticker.lagSmoothing(0);
 
+      const revealedElements = new WeakSet<HTMLElement>();
+      let observer: IntersectionObserver | null = null;
+
       const ctx = gsap.context(() => {
         // 1. Hero entrance typography & frame settle
         const heroItems = gsap.utils.toArray<HTMLElement>('[data-hero-animate]');
@@ -56,60 +70,153 @@ export function usePortfolioMotion({ isOverlayOpen }: UsePortfolioMotionOptions)
           );
         }
 
-        // 2. Scroll-triggered section & item reveals
-        const revealBlocks = gsap.utils.toArray<HTMLElement>('[data-reveal]');
-        for (const block of revealBlocks) {
-          gsap.fromTo(
-            block,
-            { opacity: 0, y: 18 },
-            {
-              opacity: 1,
-              y: 0,
-              duration: 0.55,
-              ease: 'power3.out',
-              clearProps: 'transform,opacity',
-              scrollTrigger: {
-                trigger: block,
-                start: 'top 92%',
-                once: true,
-                fastScrollEnd: true,
-              },
-            }
-          );
-        }
+        const revealBlock = (block: HTMLElement, immediate = false) => {
+          if (revealedElements.has(block)) return;
+          revealedElements.add(block);
+          observer?.unobserve(block);
 
-        const revealGroups =
-          gsap.utils.toArray<HTMLElement>('[data-reveal-group]');
-        for (const group of revealGroups) {
+          if (immediate) {
+            gsap.set(block, { clearProps: 'transform,opacity' });
+            return;
+          }
+
+          gsap.to(block, {
+            opacity: 1,
+            y: 0,
+            duration: 0.52,
+            ease: 'power3.out',
+            clearProps: 'transform,opacity',
+          });
+        };
+
+        const revealGroup = (group: HTMLElement, immediate = false) => {
+          if (revealedElements.has(group)) return;
+          revealedElements.add(group);
+          observer?.unobserve(group);
+
           const children = group.querySelectorAll<HTMLElement>(
             '[data-reveal-item]'
           );
-          if (children.length === 0) continue;
+          if (children.length === 0) return;
 
-          gsap.fromTo(
-            children,
-            { opacity: 0, y: 16 },
+          if (immediate) {
+            gsap.set(children, { clearProps: 'transform,opacity' });
+            return;
+          }
+
+          gsap.to(children, {
+            opacity: 1,
+            y: 0,
+            duration: 0.48,
+            stagger: 0.055,
+            ease: 'power3.out',
+            clearProps: 'transform,opacity',
+          });
+        };
+
+        const revealTargets = [
+          ...gsap.utils.toArray<HTMLElement>('[data-reveal]'),
+          ...gsap.utils.toArray<HTMLElement>('[data-reveal-group]'),
+        ];
+
+        const checkVisibleOrPassed = () => {
+          const triggerY = window.innerHeight * 0.96;
+          for (const el of revealTargets) {
+            if (!el.isConnected || revealedElements.has(el)) continue;
+            const rect = el.getBoundingClientRect();
+            if (rect.top <= triggerY) {
+              if (el.hasAttribute('data-reveal-group')) {
+                revealGroup(el);
+              } else {
+                revealBlock(el);
+              }
+            }
+          }
+        };
+
+        checkRevealsRef.current = checkVisibleOrPassed;
+
+        if (typeof IntersectionObserver !== 'undefined') {
+          observer = new IntersectionObserver(
+            (entries) => {
+              for (const entry of entries) {
+                const target = entry.target as HTMLElement;
+                if (
+                  entry.isIntersecting ||
+                  entry.boundingClientRect.top <= window.innerHeight
+                ) {
+                  if (target.hasAttribute('data-reveal-group')) {
+                    revealGroup(target);
+                  } else {
+                    revealBlock(target);
+                  }
+                }
+              }
+            },
             {
-              opacity: 1,
-              y: 0,
-              duration: 0.5,
-              stagger: 0.06,
-              ease: 'power3.out',
-              clearProps: 'transform,opacity',
-              scrollTrigger: {
-                trigger: group,
-                start: 'top 92%',
-                once: true,
-                fastScrollEnd: true,
-              },
+              rootMargin: '0px 0px -4% 0px',
+              threshold: 0.01,
             }
           );
+
+          const initialTriggerY = window.innerHeight * 0.98;
+          for (const el of revealTargets) {
+            const rect = el.getBoundingClientRect();
+            if (rect.top <= initialTriggerY) {
+              // Already visible or above viewport — never hide it
+              if (el.hasAttribute('data-reveal-group')) {
+                revealGroup(el, true);
+              } else {
+                revealBlock(el, true);
+              }
+            } else {
+              if (el.hasAttribute('data-reveal-group')) {
+                const children = el.querySelectorAll<HTMLElement>(
+                  '[data-reveal-item]'
+                );
+                if (children.length > 0) {
+                  gsap.set(children, { opacity: 0, y: 16 });
+                }
+              } else {
+                gsap.set(el, { opacity: 0, y: 18 });
+              }
+              observer.observe(el);
+            }
+          }
         }
       });
 
+      let refreshRaf = 0;
+      const scheduleRefresh = () => {
+        if (refreshRaf) return;
+        refreshRaf = window.requestAnimationFrame(() => {
+          refreshRaf = 0;
+          lenis.resize();
+          ScrollTrigger.refresh();
+          checkRevealsRef.current?.();
+        });
+      };
+
+      const mainEl = document.getElementById('main-content');
+      const resizeObserver =
+        typeof ResizeObserver !== 'undefined' && mainEl
+          ? new ResizeObserver(scheduleRefresh)
+          : null;
+      if (resizeObserver && mainEl) {
+        resizeObserver.observe(mainEl);
+      }
+
+      window.addEventListener('resize', scheduleRefresh);
       ScrollTrigger.refresh();
 
       return () => {
+        if (refreshRaf) {
+          window.cancelAnimationFrame(refreshRaf);
+        }
+        window.removeEventListener('resize', scheduleRefresh);
+        resizeObserver?.disconnect();
+        observer?.disconnect();
+        checkRevealsRef.current = null;
         ctx.revert();
         gsap.ticker.remove(tickerCallback);
         lenis.off('scroll', handleLenisScroll);
@@ -149,7 +256,18 @@ export function usePortfolioMotion({ isOverlayOpen }: UsePortfolioMotionOptions)
     return () => {
       mm.revert();
     };
-  }, []);
+  }, [disabled]);
+
+  // Re-sync Lenis bounds, ScrollTrigger positions, and visible reveals when sections appear/hide
+  useEffect(() => {
+    if (disabled) return;
+    const rafId = window.requestAnimationFrame(() => {
+      lenisRef.current?.resize();
+      ScrollTrigger.refresh();
+      checkRevealsRef.current?.();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [disabled, layoutKey]);
 
   useEffect(() => {
     const lenis = lenisRef.current;

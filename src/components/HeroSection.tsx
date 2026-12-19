@@ -11,6 +11,7 @@ import { EditorialMediaFrame } from './EditorialMediaFrame';
 
 interface HeroSectionProps {
   displayPicture?: DisplayPictureItem | null;
+  isDisplayPictureLoading?: boolean;
   onNavigateSection: (sectionId: string) => void;
   onContactClick: () => void;
   onDownloadCv?: () => void;
@@ -18,6 +19,7 @@ interface HeroSectionProps {
 
 export function HeroSection({
   displayPicture,
+  isDisplayPictureLoading = false,
   onNavigateSection,
   onContactClick,
   onDownloadCv,
@@ -125,17 +127,24 @@ export function HeroSection({
             <figure className="flex h-full flex-col overflow-hidden rounded-xl border border-hairline bg-surface">
               <div className="relative min-h-[260px] flex-1 overflow-hidden lg:min-h-[340px]">
                 <div data-hero-parallax className="h-[108%] w-full -translate-y-[4%]">
-                  <EditorialMediaFrame
-                    key={isCustomPortrait ? displayPicture?.updatedAt : 'default-hero'}
-                    imageUrl={heroImageUrl}
-                    imageAlt={heroImageAlt}
-                    objectPosition={isCustomPortrait ? 'top' : 'center'}
-                    priority
-                    width={displayPicture?.width ?? 1200}
-                    height={displayPicture?.height ?? 900}
-                    title={isCustomPortrait ? PROFILE.name : 'BUKARR Editorial Studio'}
-                    className="h-full w-full"
-                  />
+                  {isDisplayPictureLoading && !isCustomPortrait ? (
+                    <div
+                      className="h-full w-full bg-surface"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <EditorialMediaFrame
+                      key={isCustomPortrait ? displayPicture?.updatedAt : 'default-hero'}
+                      imageUrl={heroImageUrl}
+                      imageAlt={heroImageAlt}
+                      objectPosition={isCustomPortrait ? 'top' : 'center'}
+                      priority
+                      width={displayPicture?.width ?? 1200}
+                      height={displayPicture?.height ?? 900}
+                      title={isCustomPortrait ? PROFILE.name : 'BUKARR Editorial Studio'}
+                      className="h-full w-full"
+                    />
+                  )}
                 </div>
               </div>
               <figcaption className="flex items-center justify-between gap-4 border-t border-hairline px-4 py-3 font-mono text-xs text-ink-muted">
@@ -157,7 +166,7 @@ export function HeroSection({
               key={role.index}
               type="button"
               onClick={() => onNavigateSection(role.targetId)}
-              className={`group flex flex-col items-start justify-between py-4 text-left transition-colors duration-150 lg:py-0 cursor-pointer ${
+              className={`group flex flex-col items-start justify-start py-4 text-left transition-colors duration-150 lg:py-0 cursor-pointer ${
                 idx > 0
                   ? 'border-t border-hairline sm:border-t-0 lg:border-l lg:pl-7'
                   : ''

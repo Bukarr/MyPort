@@ -2,20 +2,25 @@ import {
   JOURNAL_TOPIC_OPTIONS,
   PROFILE,
   type CertificateItem,
+  type CustomCvItem,
   type DisplayPictureItem,
   type GraphicDesignPiece,
   type JournalEntry,
   type JournalTopic,
+  type PortfolioBackupSnapshot,
   type TechProjectImage,
   type TechProjectItem,
 } from '../data/portfolioData';
 import {
   isValidOptionalHttpUrl,
+  isValidPdfDataUrl,
+  MAX_CV_BYTES,
   normalizeProjectImages,
   parseParagraphs,
   validateAdminPasswordStrength,
   validateCertificateFormInput,
   validateJournalFormInput,
+  validatePortfolioBackupSnapshot,
   validateProjectFormInput,
 } from './cmsValidation';
 import { validateDesignFormInput } from './designValidation';
@@ -102,6 +107,12 @@ export interface SaveDisplayPicturePayload {
   byteSize?: number;
 }
 
+export interface SaveCustomCvPayload {
+  fileName: string;
+  dataUrl: string;
+  byteSize: number;
+}
+
 export interface StoredPasscodeRecord {
   saltHex: string;
   hashHex: string;
@@ -116,12 +127,25 @@ type CmsStoreName =
   | 'journal'
   | 'settings';
 
+type LocalEditKey =
+  | 'designs'
+  | 'certificates'
+  | 'projects'
+  | 'journal'
+  | 'displayPicture'
+  | 'customCv';
+
 const DB_NAME = 'bukarr_portfolio_cms_v1';
 const DB_VERSION = 3;
 const PASSCODE_STORAGE_KEY = 'bukarr_cms_passcode_v1';
 const SESSION_STORAGE_KEY = 'bukarr_cms_session_v1';
+const LOCAL_EDITS_STORAGE_KEY = 'bukarr_cms_local_edits_v1';
+const DISPLAY_PICTURE_HINT_KEY = 'bukarr_cms_dp_hint_v1';
+const DISPLAY_PICTURE_CACHE_KEY = 'bukarr_cms_dp_cache_v1';
+const MAX_DP_LOCAL_CACHE_BYTES = 400_000;
 const PBKDF2_ITERATIONS = 100_000;
 const DISPLAY_PICTURE_ID = 'hero-display-picture' as const;
+const CUSTOM_CV_ID = 'custom-cv' as const;
 
 const memoryStores: Record<CmsStoreName, unknown[]> = {
   designs: [],
@@ -130,8 +154,12 @@ const memoryStores: Record<CmsStoreName, unknown[]> = {
   journal: [],
   settings: [],
 };
+let memoryLocalEdits: Partial<Record<LocalEditKey, boolean>> = {};
 let memoryPasscodeRecord: StoredPasscodeRecord | null = null;
 let memorySessionUnlocked = false;
+let cachedStaticSnapshot: PortfolioBackupSnapshot | null | undefined = undefined;
+let inflightSnapshotPromise: Promise<PortfolioBackupSnapshot | null> | null =
+  null;
 
 // ---------------------------------------------------------------------------
 // Pure Helpers & Record Builders (Node-Testable)
@@ -661,6 +689,32 @@ export function buildDisplayPictureRecord(
   };
 }
 
+export function buildCustomCvRecord(
+  payload: SaveCustomCvPayload,
+  now = new Date().toISOString()
+): CustomCvItem {
+  const cleanName = payload.fileName.trim();
+  if (!cleanName || !/\.pdf$/i.test(cleanName)) {
+    throw new Error('Please upload a valid PDF file (.pdf).');
+  }
+  if (!isValidPdfDataUrl(payload.dataUrl)) {
+    throw new Error('Uploaded file must be a valid PDF document.');
+  }
+  if (!Number.isFinite(payload.byteSize) || payload.byteSize <= 0) {
+    throw new Error('Uploaded PDF file appears empty.');
+  }
+  if (payload.byteSize > MAX_CV_BYTES) {
+    throw new Error('Custom CV PDF must be 4 MB or smaller.');
+  }
+  return {
+    id: CUSTOM_CV_ID,
+    fileName: cleanName.slice(0, 120),
+    dataUrl: payload.dataUrl.trim(),
+    byteSize: Math.round(payload.byteSize),
+    updatedAt: now,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Web Crypto Passcode Hashing (Pure Frontend Studio Lock)
 // ---------------------------------------------------------------------------
@@ -786,11 +840,23 @@ function openCmsDatabase(): Promise<IDBDatabase> {
   });
 }
 
-async function readStoreItems<T extends { createdAt?: string }>(
-  storeName: CmsStoreName
-): Promise<T[]> {
+async function readStoreItems<
+  T extends { createdAt?: string; sortOrder?: number },
+>(storeName: CmsStoreName): Promise<T[]> {
+  const sortItems = (list: T[]): T[] =>
+    [...list].sort((a, b) => {
+      const aHasOrder = typeof a.sortOrder === 'number';
+      const bHasOrder = typeof b.sortOrder === 'number';
+      if (aHasOrder && bHasOrder) {
+        return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+      }
+      if (aHasOrder) return -1;
+      if (bHasOrder) return 1;
+      return String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''));
+    });
+
   if (!hasIndexedDb()) {
-    return [...(memoryStores[storeName] as T[])];
+    return sortItems(memoryStores[storeName] as T[]);
   }
 
   let db: IDBDatabase | null = null;
@@ -804,11 +870,9 @@ async function readStoreItems<T extends { createdAt?: string }>(
       req.onerror = () =>
         reject(req.error ?? new Error(`Failed reading ${storeName}.`));
     });
-    return items.sort((a, b) =>
-      String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''))
-    );
+    return sortItems(items);
   } catch {
-    return [...(memoryStores[storeName] as T[])];
+    return sortItems(memoryStores[storeName] as T[]);
   } finally {
     db?.close();
   }
@@ -897,32 +961,240 @@ function requireStudioSession(): void {
   }
 }
 
+function readLocalEdits(): Partial<Record<LocalEditKey, boolean>> {
+  if (typeof window === 'undefined') return memoryLocalEdits;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_EDITS_STORAGE_KEY);
+    if (!raw) return memoryLocalEdits;
+    const parsed = JSON.parse(raw) as Partial<Record<LocalEditKey, boolean>>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return memoryLocalEdits;
+  }
+}
+
+function markLocalEdited(key: LocalEditKey): void {
+  const next = { ...readLocalEdits(), [key]: true };
+  memoryLocalEdits = next;
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LOCAL_EDITS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function hasLocalEdit(key: LocalEditKey): boolean {
+  return Boolean(readLocalEdits()[key]);
+}
+
+function writeDisplayPictureHint(hasCustom: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (hasCustom) {
+      window.localStorage.setItem(DISPLAY_PICTURE_HINT_KEY, '1');
+    } else {
+      window.localStorage.removeItem(DISPLAY_PICTURE_HINT_KEY);
+    }
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+export function hasCustomDisplayPictureHint(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(DISPLAY_PICTURE_HINT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeCachedDisplayPicture(item: DisplayPictureItem | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!item || !item.imageUrl || !isValidImageDataUrl(item.imageUrl)) {
+      window.localStorage.removeItem(DISPLAY_PICTURE_CACHE_KEY);
+      return;
+    }
+    const approxBytes = item.imageUrl.length;
+    if (approxBytes > MAX_DP_LOCAL_CACHE_BYTES) {
+      // Keep IndexedDB as source of truth for large images to respect localStorage quota
+      window.localStorage.removeItem(DISPLAY_PICTURE_CACHE_KEY);
+      return;
+    }
+    window.localStorage.setItem(DISPLAY_PICTURE_CACHE_KEY, JSON.stringify(item));
+  } catch {
+    // Ignore quota/storage errors — IndexedDB still persists the portrait
+    try {
+      window.localStorage.removeItem(DISPLAY_PICTURE_CACHE_KEY);
+    } catch {
+      // Ignore cleanup failure
+    }
+  }
+}
+
+export function readCachedDisplayPicture(): DisplayPictureItem | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(DISPLAY_PICTURE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as DisplayPictureItem;
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      parsed.id === DISPLAY_PICTURE_ID &&
+      isAllowedStoredImageUrl(parsed.imageUrl)
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function loadStaticSnapshot(): Promise<PortfolioBackupSnapshot | null> {
+  if (typeof window === 'undefined' || typeof window.fetch !== 'function') {
+    return null;
+  }
+  if (cachedStaticSnapshot !== undefined) {
+    return cachedStaticSnapshot;
+  }
+  if (!inflightSnapshotPromise) {
+    inflightSnapshotPromise = window
+      .fetch('/portfolio-snapshot.json', { cache: 'no-cache' })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const json = (await res.json()) as unknown;
+        const validated = validatePortfolioBackupSnapshot(json);
+        return validated.valid ? validated.snapshot : null;
+      })
+      .catch(() => null)
+      .then((result) => {
+        cachedStaticSnapshot = result;
+        inflightSnapshotPromise = null;
+        return result;
+      });
+  }
+  return inflightSnapshotPromise;
+}
+
+function applySequentialOrder<T extends { id: string; sortOrder?: number }>(
+  items: T[],
+  orderedIds: string[]
+): T[] {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const ordered: T[] = [];
+  for (const id of orderedIds) {
+    const found = byId.get(id);
+    if (found) {
+      ordered.push(found);
+      byId.delete(id);
+    }
+  }
+  for (const leftover of byId.values()) {
+    ordered.push(leftover);
+  }
+  return ordered.map((item, idx) => ({ ...item, sortOrder: idx }));
+}
+
+async function readSettingRecord<T extends { id: string }>(
+  id: string
+): Promise<T | null> {
+  const items = await readStoreItems<T & { createdAt?: string; sortOrder?: number }>(
+    'settings'
+  );
+  return items.find((item) => item.id === id) ?? null;
+}
+
+async function upsertSettingRecord<T extends { id: string }>(
+  record: T
+): Promise<void> {
+  const existing = await readStoreItems<{ id: string; createdAt?: string; sortOrder?: number }>(
+    'settings'
+  );
+  const filtered = existing.filter((item) => item.id !== record.id);
+  await writeStoreItems('settings', [...filtered, record]);
+}
+
+async function removeSettingRecord(id: string): Promise<void> {
+  const existing = await readStoreItems<{ id: string; createdAt?: string; sortOrder?: number }>(
+    'settings'
+  );
+  await writeStoreItems(
+    'settings',
+    existing.filter((item) => item.id !== id)
+  );
+}
+
 // ---------------------------------------------------------------------------
-// Public Portfolio Fetchers (Browser IndexedDB)
+// Public Portfolio Fetchers (IndexedDB override -> static snapshot fallback)
 // ---------------------------------------------------------------------------
 export async function fetchDesigns(): Promise<GraphicDesignPiece[]> {
-  return readStoreItems<GraphicDesignPiece>('designs');
+  const local = await readStoreItems<GraphicDesignPiece>('designs');
+  if (local.length > 0 || hasLocalEdit('designs')) {
+    return local;
+  }
+  const snapshot = await loadStaticSnapshot();
+  return snapshot?.designs ?? [];
 }
 
 export async function fetchCertificates(): Promise<CertificateItem[]> {
-  return readStoreItems<CertificateItem>('certificates');
+  const local = await readStoreItems<CertificateItem>('certificates');
+  if (local.length > 0 || hasLocalEdit('certificates')) {
+    return local;
+  }
+  const snapshot = await loadStaticSnapshot();
+  return snapshot?.certificates ?? [];
 }
 
 export async function fetchProjects(): Promise<TechProjectItem[]> {
-  const items = await readStoreItems<TechProjectItem>('projects');
-  return reindexProjects(items);
+  const local = await readStoreItems<TechProjectItem>('projects');
+  if (local.length > 0 || hasLocalEdit('projects')) {
+    return reindexProjects(local);
+  }
+  const snapshot = await loadStaticSnapshot();
+  return reindexProjects(snapshot?.projects ?? []);
 }
 
 export async function fetchJournalEntries(): Promise<JournalEntry[]> {
-  const items = await readStoreItems<JournalEntry>('journal');
-  return [...items].reverse();
+  const local = await readStoreItems<JournalEntry>('journal');
+  if (local.length > 0 || hasLocalEdit('journal')) {
+    const hasExplicitOrder = local.some(
+      (item) => typeof item.sortOrder === 'number'
+    );
+    return hasExplicitOrder ? local : [...local].reverse();
+  }
+  const snapshot = await loadStaticSnapshot();
+  const snapJournal = snapshot?.journal ?? [];
+  const hasExplicitOrder = snapJournal.some(
+    (item) => typeof item.sortOrder === 'number'
+  );
+  return hasExplicitOrder ? snapJournal : [...snapJournal].reverse();
 }
 
 export async function fetchDisplayPicture(): Promise<DisplayPictureItem | null> {
-  const items = await readStoreItems<
-    DisplayPictureItem & { createdAt?: string }
-  >('settings');
-  return items.find((item) => item.id === DISPLAY_PICTURE_ID) ?? null;
+  const local = await readSettingRecord<DisplayPictureItem>(DISPLAY_PICTURE_ID);
+  if (local || hasLocalEdit('displayPicture')) {
+    writeDisplayPictureHint(Boolean(local?.imageUrl));
+    writeCachedDisplayPicture(local);
+    return local;
+  }
+  const snapshot = await loadStaticSnapshot();
+  const snapDp = snapshot?.displayPicture ?? null;
+  writeDisplayPictureHint(Boolean(snapDp?.imageUrl));
+  writeCachedDisplayPicture(snapDp);
+  return snapDp;
+}
+
+export async function fetchCustomCv(): Promise<CustomCvItem | null> {
+  const local = await readSettingRecord<CustomCvItem>(CUSTOM_CV_ID);
+  if (local || hasLocalEdit('customCv')) {
+    return local;
+  }
+  const snapshot = await loadStaticSnapshot();
+  return snapshot?.customCv ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -981,6 +1253,31 @@ export async function loginAdmin(password: string): Promise<AdminSessionState> {
   };
 }
 
+export async function changeAdminPasscode(
+  currentPassword: string,
+  newPassword: string,
+  confirmPassword: string
+): Promise<void> {
+  requireStudioSession();
+  const stored = readStoredPasscode();
+  if (!stored) {
+    throw new Error('No existing passcode configured.');
+  }
+  const isCurrentValid = await verifyPasscode(currentPassword.trim(), stored);
+  if (!isCurrentValid) {
+    throw new Error('Current passcode is incorrect.');
+  }
+  const strengthError = validateAdminPasswordStrength(newPassword);
+  if (strengthError) {
+    throw new Error(strengthError);
+  }
+  if (newPassword.trim() !== confirmPassword.trim()) {
+    throw new Error('New passcodes do not match.');
+  }
+  const nextRecord = await hashPasscode(newPassword.trim());
+  writeStoredPasscode(nextRecord);
+}
+
 export async function logoutAdmin(): Promise<void> {
   writeSessionUnlocked(false);
 }
@@ -992,10 +1289,15 @@ export async function createAdminDesign(
   payload: SaveDesignPayload
 ): Promise<GraphicDesignPiece> {
   requireStudioSession();
-  const existing = await readStoreItems<GraphicDesignPiece>('designs');
+  const existing = await fetchDesigns();
   const created = buildDesignRecord(payload);
-  await writeStoreItems('designs', [...existing, created]);
-  return created;
+  const next = [...existing, created].map((item, idx) => ({
+    ...item,
+    sortOrder: idx,
+  }));
+  await writeStoreItems('designs', next);
+  markLocalEdited('designs');
+  return next.find((item) => item.id === created.id) ?? created;
 }
 
 export async function updateAdminDesign(
@@ -1003,7 +1305,7 @@ export async function updateAdminDesign(
   payload: SaveDesignPayload
 ): Promise<GraphicDesignPiece> {
   requireStudioSession();
-  const existing = await readStoreItems<GraphicDesignPiece>('designs');
+  const existing = await fetchDesigns();
   const target = existing.find((item) => item.id === id);
   if (!target) {
     throw new Error('Design project not found.');
@@ -1013,26 +1315,44 @@ export async function updateAdminDesign(
     'designs',
     existing.map((item) => (item.id === id ? updated : item))
   );
+  markLocalEdited('designs');
   return updated;
 }
 
 export async function deleteAdminDesign(id: string): Promise<void> {
   requireStudioSession();
-  const existing = await readStoreItems<GraphicDesignPiece>('designs');
-  await writeStoreItems(
-    'designs',
-    existing.filter((item) => item.id !== id)
-  );
+  const existing = await fetchDesigns();
+  const next = existing
+    .filter((item) => item.id !== id)
+    .map((item, idx) => ({ ...item, sortOrder: idx }));
+  await writeStoreItems('designs', next);
+  markLocalEdited('designs');
+}
+
+export async function reorderAdminDesigns(
+  orderedIds: string[]
+): Promise<GraphicDesignPiece[]> {
+  requireStudioSession();
+  const existing = await fetchDesigns();
+  const next = applySequentialOrder(existing, orderedIds);
+  await writeStoreItems('designs', next);
+  markLocalEdited('designs');
+  return next;
 }
 
 export async function createAdminCertificate(
   payload: SaveCertificatePayload
 ): Promise<CertificateItem> {
   requireStudioSession();
-  const existing = await readStoreItems<CertificateItem>('certificates');
+  const existing = await fetchCertificates();
   const created = buildCertificateRecord(payload);
-  await writeStoreItems('certificates', [...existing, created]);
-  return created;
+  const next = [...existing, created].map((item, idx) => ({
+    ...item,
+    sortOrder: idx,
+  }));
+  await writeStoreItems('certificates', next);
+  markLocalEdited('certificates');
+  return next.find((item) => item.id === created.id) ?? created;
 }
 
 export async function updateAdminCertificate(
@@ -1040,7 +1360,7 @@ export async function updateAdminCertificate(
   payload: SaveCertificatePayload
 ): Promise<CertificateItem> {
   requireStudioSession();
-  const existing = await readStoreItems<CertificateItem>('certificates');
+  const existing = await fetchCertificates();
   const target = existing.find((item) => item.id === id);
   if (!target) {
     throw new Error('Certificate not found.');
@@ -1050,26 +1370,42 @@ export async function updateAdminCertificate(
     'certificates',
     existing.map((item) => (item.id === id ? updated : item))
   );
+  markLocalEdited('certificates');
   return updated;
 }
 
 export async function deleteAdminCertificate(id: string): Promise<void> {
   requireStudioSession();
-  const existing = await readStoreItems<CertificateItem>('certificates');
-  await writeStoreItems(
-    'certificates',
-    existing.filter((item) => item.id !== id)
-  );
+  const existing = await fetchCertificates();
+  const next = existing
+    .filter((item) => item.id !== id)
+    .map((item, idx) => ({ ...item, sortOrder: idx }));
+  await writeStoreItems('certificates', next);
+  markLocalEdited('certificates');
+}
+
+export async function reorderAdminCertificates(
+  orderedIds: string[]
+): Promise<CertificateItem[]> {
+  requireStudioSession();
+  const existing = await fetchCertificates();
+  const next = applySequentialOrder(existing, orderedIds);
+  await writeStoreItems('certificates', next);
+  markLocalEdited('certificates');
+  return next;
 }
 
 export async function createAdminProject(
   payload: SaveProjectPayload
 ): Promise<TechProjectItem> {
   requireStudioSession();
-  const existing = await readStoreItems<TechProjectItem>('projects');
+  const existing = await fetchProjects();
   const created = buildProjectRecord(payload, existing);
-  const next = reindexProjects([...existing, created]);
+  const next = reindexProjects(
+    [...existing, created].map((item, idx) => ({ ...item, sortOrder: idx }))
+  );
   await writeStoreItems('projects', next);
+  markLocalEdited('projects');
   return next.find((item) => item.id === created.id) ?? created;
 }
 
@@ -1078,34 +1414,58 @@ export async function updateAdminProject(
   payload: SaveProjectPayload
 ): Promise<TechProjectItem> {
   requireStudioSession();
-  const existing = await readStoreItems<TechProjectItem>('projects');
+  const existing = await fetchProjects();
   const target = existing.find((item) => item.id === id);
   if (!target) {
     throw new Error('Tech project not found.');
   }
   const updated = buildUpdatedProjectRecord(target, payload, existing);
   const next = reindexProjects(
-    existing.map((item) => (item.id === id ? updated : item))
+    existing
+      .map((item) => (item.id === id ? updated : item))
+      .map((item, idx) => ({ ...item, sortOrder: idx }))
   );
   await writeStoreItems('projects', next);
+  markLocalEdited('projects');
   return next.find((item) => item.id === updated.id) ?? updated;
 }
 
 export async function deleteAdminProject(id: string): Promise<void> {
   requireStudioSession();
-  const existing = await readStoreItems<TechProjectItem>('projects');
-  const next = reindexProjects(existing.filter((item) => item.id !== id));
+  const existing = await fetchProjects();
+  const next = reindexProjects(
+    existing
+      .filter((item) => item.id !== id)
+      .map((item, idx) => ({ ...item, sortOrder: idx }))
+  );
   await writeStoreItems('projects', next);
+  markLocalEdited('projects');
+}
+
+export async function reorderAdminProjects(
+  orderedIds: string[]
+): Promise<TechProjectItem[]> {
+  requireStudioSession();
+  const existing = await fetchProjects();
+  const next = reindexProjects(applySequentialOrder(existing, orderedIds));
+  await writeStoreItems('projects', next);
+  markLocalEdited('projects');
+  return next;
 }
 
 export async function createAdminJournalEntry(
   payload: SaveJournalPayload
 ): Promise<JournalEntry> {
   requireStudioSession();
-  const existing = await readStoreItems<JournalEntry>('journal');
+  const existing = await fetchJournalEntries();
   const created = buildJournalRecord(payload, existing);
-  await writeStoreItems('journal', [...existing, created]);
-  return created;
+  const next = [created, ...existing].map((item, idx) => ({
+    ...item,
+    sortOrder: idx,
+  }));
+  await writeStoreItems('journal', next);
+  markLocalEdited('journal');
+  return next.find((item) => item.id === created.id) ?? created;
 }
 
 export async function updateAdminJournalEntry(
@@ -1113,26 +1473,39 @@ export async function updateAdminJournalEntry(
   payload: SaveJournalPayload
 ): Promise<JournalEntry> {
   requireStudioSession();
-  const existing = await readStoreItems<JournalEntry>('journal');
+  const existing = await fetchJournalEntries();
   const target = existing.find((item) => item.id === id);
   if (!target) {
     throw new Error('Journal article not found.');
   }
   const updated = buildUpdatedJournalRecord(target, payload, existing);
-  await writeStoreItems(
-    'journal',
-    existing.map((item) => (item.id === id ? updated : item))
-  );
+  const next = existing
+    .map((item) => (item.id === id ? updated : item))
+    .map((item, idx) => ({ ...item, sortOrder: idx }));
+  await writeStoreItems('journal', next);
+  markLocalEdited('journal');
   return updated;
 }
 
 export async function deleteAdminJournalEntry(id: string): Promise<void> {
   requireStudioSession();
-  const existing = await readStoreItems<JournalEntry>('journal');
-  await writeStoreItems(
-    'journal',
-    existing.filter((item) => item.id !== id)
-  );
+  const existing = await fetchJournalEntries();
+  const next = existing
+    .filter((item) => item.id !== id)
+    .map((item, idx) => ({ ...item, sortOrder: idx }));
+  await writeStoreItems('journal', next);
+  markLocalEdited('journal');
+}
+
+export async function reorderAdminJournalEntries(
+  orderedIds: string[]
+): Promise<JournalEntry[]> {
+  requireStudioSession();
+  const existing = await fetchJournalEntries();
+  const next = applySequentialOrder(existing, orderedIds);
+  await writeStoreItems('journal', next);
+  markLocalEdited('journal');
+  return next;
 }
 
 export async function saveAdminDisplayPicture(
@@ -1141,11 +1514,125 @@ export async function saveAdminDisplayPicture(
   requireStudioSession();
   const existing = await fetchDisplayPicture();
   const next = buildDisplayPictureRecord(payload, existing);
-  await writeStoreItems('settings', [next]);
+  await upsertSettingRecord(next);
+  markLocalEdited('displayPicture');
+  writeDisplayPictureHint(true);
+  writeCachedDisplayPicture(next);
   return next;
 }
 
 export async function deleteAdminDisplayPicture(): Promise<void> {
   requireStudioSession();
-  await writeStoreItems('settings', []);
+  await removeSettingRecord(DISPLAY_PICTURE_ID);
+  markLocalEdited('displayPicture');
+  writeDisplayPictureHint(false);
+  writeCachedDisplayPicture(null);
+}
+
+export async function saveAdminCustomCv(
+  payload: SaveCustomCvPayload
+): Promise<CustomCvItem> {
+  requireStudioSession();
+  const next = buildCustomCvRecord(payload);
+  await upsertSettingRecord(next);
+  markLocalEdited('customCv');
+  return next;
+}
+
+export async function deleteAdminCustomCv(): Promise<void> {
+  requireStudioSession();
+  await removeSettingRecord(CUSTOM_CV_ID);
+  markLocalEdited('customCv');
+}
+
+// ---------------------------------------------------------------------------
+// Portable Backup Export / Import (JSON + Static Snapshot)
+// ---------------------------------------------------------------------------
+export async function exportFullPortfolioBackup(): Promise<PortfolioBackupSnapshot> {
+  requireStudioSession();
+  const [designs, certificates, projects, journal, displayPicture, customCv] =
+    await Promise.all([
+      fetchDesigns(),
+      fetchCertificates(),
+      fetchProjects(),
+      fetchJournalEntries(),
+      fetchDisplayPicture(),
+      fetchCustomCv(),
+    ]);
+
+  return {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    designs,
+    certificates,
+    projects: reindexProjects(projects),
+    journal,
+    displayPicture,
+    customCv,
+  };
+}
+
+export async function importFullPortfolioBackup(
+  snapshot: PortfolioBackupSnapshot
+): Promise<PortfolioBackupSnapshot> {
+  requireStudioSession();
+  const validated = validatePortfolioBackupSnapshot(snapshot);
+  if (!validated.valid) {
+    throw new Error(validated.error);
+  }
+  const clean = validated.snapshot;
+
+  const designs = clean.designs.map((item, idx) => ({
+    ...item,
+    sortOrder: idx,
+  }));
+  const certificates = clean.certificates.map((item, idx) => ({
+    ...item,
+    sortOrder: idx,
+  }));
+  const projects = reindexProjects(
+    clean.projects.map((item, idx) => ({ ...item, sortOrder: idx }))
+  );
+  const journal = clean.journal.map((item, idx) => ({
+    ...item,
+    sortOrder: idx,
+  }));
+
+  const nextSettings: Array<DisplayPictureItem | CustomCvItem> = [];
+  if (clean.displayPicture) {
+    nextSettings.push({ ...clean.displayPicture, id: DISPLAY_PICTURE_ID });
+  }
+  if (clean.customCv) {
+    nextSettings.push({ ...clean.customCv, id: CUSTOM_CV_ID });
+  }
+
+  await Promise.all([
+    writeStoreItems('designs', designs),
+    writeStoreItems('certificates', certificates),
+    writeStoreItems('projects', projects),
+    writeStoreItems('journal', journal),
+    writeStoreItems('settings', nextSettings),
+  ]);
+
+  markLocalEdited('designs');
+  markLocalEdited('certificates');
+  markLocalEdited('projects');
+  markLocalEdited('journal');
+  markLocalEdited('displayPicture');
+  markLocalEdited('customCv');
+  writeDisplayPictureHint(Boolean(clean.displayPicture?.imageUrl));
+  writeCachedDisplayPicture(clean.displayPicture);
+
+  cachedStaticSnapshot = undefined;
+
+  return {
+    version: 1,
+    exportedAt: clean.exportedAt ?? new Date().toISOString(),
+    designs,
+    certificates,
+    projects,
+    journal,
+    displayPicture: clean.displayPicture,
+    customCv: clean.customCv,
+  };
 }

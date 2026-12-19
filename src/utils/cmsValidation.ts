@@ -1,10 +1,16 @@
 import type {
   CertificateItem,
+  CustomCvItem,
+  DisplayPictureItem,
+  GraphicDesignPiece,
   JournalEntry,
   JournalTopic,
+  PortfolioBackupSnapshot,
   TechProjectImage,
   TechProjectItem,
 } from '../data/portfolioData';
+
+export const MAX_CV_BYTES = 4 * 1024 * 1024; // 4 MB
 
 const VALID_JOURNAL_TOPICS: ReadonlySet<Exclude<JournalTopic, 'all'>> = new Set([
   'education',
@@ -521,4 +527,185 @@ export function validateAdminPasswordStrength(password: string): string | null {
   return null;
 }
 
-export type { CertificateItem, JournalEntry, TechProjectItem };
+export function isValidPdfDataUrl(value: string | undefined): boolean {
+  if (typeof value !== 'string') return false;
+  return /^data:application\/pdf;base64,[A-Za-z0-9+/=]+$/i.test(value.trim());
+}
+
+export function reorderListItems<T>(
+  items: T[],
+  index: number,
+  direction: -1 | 1
+): T[] {
+  const targetIndex = index + direction;
+  if (
+    index < 0 ||
+    index >= items.length ||
+    targetIndex < 0 ||
+    targetIndex >= items.length
+  ) {
+    return items;
+  }
+  const next = [...items];
+  const [moved] = next.splice(index, 1);
+  next.splice(targetIndex, 0, moved);
+  return next;
+}
+
+export function buildProjectShareUrl(slug: string, origin?: string): string {
+  const baseOrigin =
+    origin ?? (typeof window !== 'undefined' ? window.location.origin : '');
+  const cleanSlug = encodeURIComponent(slug.trim());
+  return `${baseOrigin}/?project=${cleanSlug}#projects`;
+}
+
+export function buildDesignShareUrl(id: string, origin?: string): string {
+  const baseOrigin =
+    origin ?? (typeof window !== 'undefined' ? window.location.origin : '');
+  const cleanId = encodeURIComponent(id.trim());
+  return `${baseOrigin}/?design=${cleanId}#design`;
+}
+
+export function extractShareParams(search: string): {
+  projectSlug: string | null;
+  designId: string | null;
+} {
+  try {
+    const params = new URLSearchParams(search);
+    const projectSlug = params.get('project')?.trim() || null;
+    const designId = params.get('design')?.trim() || null;
+    return { projectSlug, designId };
+  } catch {
+    return { projectSlug: null, designId: null };
+  }
+}
+
+export function validatePortfolioBackupSnapshot(
+  raw: unknown
+):
+  | { valid: true; snapshot: PortfolioBackupSnapshot }
+  | { valid: false; error: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      valid: false,
+      error: 'Invalid backup file. Expected a JSON object.',
+    };
+  }
+
+  const obj = raw as Record<string, unknown>;
+  if (obj.version !== 1) {
+    return {
+      valid: false,
+      error: 'Unsupported backup version. Expected version 1.',
+    };
+  }
+
+  const arrayKeys = ['designs', 'certificates', 'projects', 'journal'] as const;
+  for (const key of arrayKeys) {
+    if (!Array.isArray(obj[key])) {
+      return {
+        valid: false,
+        error: `Backup file is missing a valid "${key}" list.`,
+      };
+    }
+  }
+
+  const designs = (obj.designs as unknown[]).filter(
+    (item): item is GraphicDesignPiece =>
+      Boolean(
+        item &&
+          typeof item === 'object' &&
+          typeof (item as GraphicDesignPiece).id === 'string' &&
+          typeof (item as GraphicDesignPiece).title === 'string' &&
+          typeof (item as GraphicDesignPiece).imageUrl === 'string'
+      )
+  );
+
+  const certificates = (obj.certificates as unknown[]).filter(
+    (item): item is CertificateItem =>
+      Boolean(
+        item &&
+          typeof item === 'object' &&
+          typeof (item as CertificateItem).id === 'string' &&
+          typeof (item as CertificateItem).title === 'string' &&
+          typeof (item as CertificateItem).imageUrl === 'string'
+      )
+  );
+
+  const projects = (obj.projects as unknown[]).filter(
+    (item): item is TechProjectItem =>
+      Boolean(
+        item &&
+          typeof item === 'object' &&
+          typeof (item as TechProjectItem).id === 'string' &&
+          typeof (item as TechProjectItem).slug === 'string' &&
+          typeof (item as TechProjectItem).title === 'string' &&
+          Array.isArray((item as TechProjectItem).images)
+      )
+  );
+
+  const journal = (obj.journal as unknown[]).filter(
+    (item): item is JournalEntry =>
+      Boolean(
+        item &&
+          typeof item === 'object' &&
+          typeof (item as JournalEntry).id === 'string' &&
+          typeof (item as JournalEntry).slug === 'string' &&
+          typeof (item as JournalEntry).title === 'string' &&
+          Array.isArray((item as JournalEntry).paragraphs)
+      )
+  );
+
+  const dpRaw = obj.displayPicture;
+  const displayPicture =
+    dpRaw &&
+    typeof dpRaw === 'object' &&
+    typeof (dpRaw as DisplayPictureItem).imageUrl === 'string' &&
+    (dpRaw as DisplayPictureItem).imageUrl.trim().length > 0
+      ? {
+          ...(dpRaw as DisplayPictureItem),
+          id: 'hero-display-picture' as const,
+        }
+      : null;
+
+  const cvRaw = obj.customCv;
+  const customCv =
+    cvRaw &&
+    typeof cvRaw === 'object' &&
+    typeof (cvRaw as CustomCvItem).fileName === 'string' &&
+    isValidPdfDataUrl((cvRaw as CustomCvItem).dataUrl)
+      ? {
+          ...(cvRaw as CustomCvItem),
+          id: 'custom-cv' as const,
+        }
+      : null;
+
+  const exportedAt =
+    typeof obj.exportedAt === 'string' && obj.exportedAt.trim()
+      ? obj.exportedAt.trim()
+      : null;
+
+  return {
+    valid: true,
+    snapshot: {
+      version: 1,
+      exportedAt,
+      designs,
+      certificates,
+      projects,
+      journal,
+      displayPicture,
+      customCv,
+    },
+  };
+}
+
+export type {
+  CertificateItem,
+  CustomCvItem,
+  DisplayPictureItem,
+  GraphicDesignPiece,
+  JournalEntry,
+  PortfolioBackupSnapshot,
+  TechProjectItem,
+};

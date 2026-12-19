@@ -7,6 +7,7 @@ import {
   PROFILE,
   TECH_STACK,
   type CertificateItem,
+  type CustomCvItem,
   type TechProjectItem,
 } from '../data/portfolioData';
 
@@ -355,4 +356,19 @@ export function downloadBukarrCv(dynamicData?: CvDynamicData): void {
   window.setTimeout(() => {
     window.URL.revokeObjectURL(url);
   }, 1500);
+}
+
+export function downloadCustomCv(cv: CustomCvItem): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return;
+  }
+
+  const link = document.createElement('a');
+  link.href = cv.dataUrl;
+  link.download = cv.fileName || 'BUKARR-CV.pdf';
+  link.rel = 'noopener noreferrer';
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
 }

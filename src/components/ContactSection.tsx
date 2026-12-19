@@ -1,19 +1,23 @@
 import { ArrowUpRight, Check, Copy, MessageCircle } from 'lucide-react';
-import { useState, type FormEvent, type RefObject } from 'react';
+import QRCode from 'qrcode';
+import { useEffect, useState, type FormEvent, type RefObject } from 'react';
 import {
   CONTACT_TOPICS,
   DIRECT_CHANNELS,
   PROFILE,
 } from '../data/portfolioData';
+import { copyTextToClipboard } from '../utils/clipboard';
 import {
   buildWhatsAppMessageUrl,
   validateContactForm,
   type ContactFormErrors,
   type ContactFormInput,
 } from '../utils/portfolio';
+import type { ThemeMode } from '../utils/theme';
 
 interface ContactSectionProps {
   nameInputRef: RefObject<HTMLInputElement | null>;
+  theme?: ThemeMode;
 }
 
 const INITIAL_FORM: ContactFormInput = {
@@ -23,13 +27,51 @@ const INITIAL_FORM: ContactFormInput = {
   message: '',
 };
 
-export function ContactSection({ nameInputRef }: ContactSectionProps) {
+export function ContactSection({
+  nameInputRef,
+  theme = 'dark',
+}: ContactSectionProps) {
   const [formData, setFormData] = useState<ContactFormInput>(INITIAL_FORM);
   const [errors, setErrors] = useState<ContactFormErrors>({});
   const [submittedRecord, setSubmittedRecord] = useState<ContactFormInput | null>(
     null
   );
   const [copiedBrief, setCopiedBrief] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+
+  const whatsappDirectUrl = `https://wa.me/${PROFILE.whatsappNumber}`;
+
+  useEffect(() => {
+    let active = true;
+    const isLight = theme === 'light';
+    QRCode.toDataURL(whatsappDirectUrl, {
+      width: 220,
+      margin: 1,
+      errorCorrectionLevel: 'M',
+      color: {
+        dark: isLight ? '#0F172A' : '#F2F0E9',
+        light: isLight ? '#FFFFFF' : '#131C28',
+      },
+    })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setQrDataUrl('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [theme, whatsappDirectUrl]);
+
+  const handleCopyEmail = async () => {
+    const ok = await copyTextToClipboard(PROFILE.email);
+    if (ok) {
+      setCopiedEmail(true);
+      window.setTimeout(() => setCopiedEmail(false), 2400);
+    }
+  };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -124,32 +166,95 @@ export function ContactSection({ nameInputRef }: ContactSectionProps) {
                 Direct Channels
               </h3>
               <ul className="mt-4 space-y-3">
-                {DIRECT_CHANNELS.map((channel) => (
-                  <li key={channel.label}>
-                    <a
-                      href={channel.href}
-                      target={
-                        channel.href.startsWith('http') ? '_blank' : undefined
-                      }
-                      rel={
-                        channel.href.startsWith('http')
-                          ? 'noopener noreferrer'
-                          : undefined
-                      }
-                      className="group flex min-h-[44px] items-center justify-between rounded-lg border border-hairline bg-surface px-4 py-2.5 text-xs transition-colors duration-150 hover:border-accent"
-                    >
-                      <span className="font-mono text-ink-muted">
-                        {channel.label}
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 text-ink group-hover:text-accent">
-                        <span>{channel.value}</span>
-                        <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      </span>
-                    </a>
-                  </li>
-                ))}
+                {DIRECT_CHANNELS.map((channel) => {
+                  const isEmail = channel.label === 'Email';
+                  return (
+                    <li key={channel.label} className="flex items-stretch gap-2">
+                      <a
+                        href={channel.href}
+                        target={
+                          channel.href.startsWith('http') ? '_blank' : undefined
+                        }
+                        rel={
+                          channel.href.startsWith('http')
+                            ? 'noopener noreferrer'
+                            : undefined
+                        }
+                        className="group flex min-h-[44px] flex-1 items-center justify-between gap-3 rounded-lg border border-hairline bg-surface px-4 py-2.5 text-xs transition-colors duration-150 hover:border-accent"
+                      >
+                        <span className="font-mono text-ink-muted shrink-0">
+                          {channel.label}
+                        </span>
+                        <span className="inline-flex min-w-0 items-center gap-1.5 text-ink group-hover:text-accent">
+                          <span className="truncate">{channel.value}</span>
+                          <ArrowUpRight
+                            className="h-3.5 w-3.5 shrink-0"
+                            aria-hidden="true"
+                          />
+                        </span>
+                      </a>
+                      {isEmail && (
+                        <button
+                          type="button"
+                          data-testid="copy-email-button"
+                          onClick={() => void handleCopyEmail()}
+                          aria-label={
+                            copiedEmail
+                              ? 'Email address copied'
+                              : `Copy email address ${PROFILE.email}`
+                          }
+                          className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-hairline bg-surface px-3.5 font-mono text-[11px] text-ink transition-colors duration-150 hover:border-accent hover:text-accent cursor-pointer"
+                        >
+                          {copiedEmail ? (
+                            <>
+                              <Check
+                                className="h-3.5 w-3.5 text-accent"
+                                aria-hidden="true"
+                              />
+                              <span className="text-accent">Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </div>
+
+            {qrDataUrl && (
+              <div
+                data-testid="contact-qr-card"
+                className="mt-6 flex items-center gap-4 rounded-xl border border-hairline bg-surface p-4"
+              >
+                <div className="shrink-0 overflow-hidden rounded-lg border border-hairline bg-canvas p-1.5">
+                  <img
+                    src={qrDataUrl}
+                    alt={`QR code to message ${PROFILE.moniker} on WhatsApp`}
+                    width={88}
+                    height={88}
+                    className="h-[88px] w-[88px] block"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <p className="font-mono text-[11px] text-accent">
+                    Scan to Connect
+                  </p>
+                  <p className="mt-1 font-display text-sm font-semibold text-ink">
+                    Quick WhatsApp Contact Card
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+                    Scan with your phone camera to open a direct chat at{' '}
+                    {PROFILE.whatsappDisplay}.
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Right Column: Validated Contact Inquiry Form */}

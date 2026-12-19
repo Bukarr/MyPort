@@ -15,23 +15,30 @@ import { Navbar } from './components/Navbar';
 import { SelectedProjectsSection } from './components/SelectedProjectsSection';
 import type {
   CertificateItem,
+  CustomCvItem,
   DisplayPictureItem,
+  GraphicDesignPiece,
   JournalEntry,
   TechProjectItem,
 } from './data/portfolioData';
 import { usePortfolioMotion } from './hooks/usePortfolioMotion';
 import {
   fetchCertificates,
+  fetchCustomCv,
+  fetchDesigns,
   fetchDisplayPicture,
   fetchJournalEntries,
   fetchProjects,
+  hasCustomDisplayPictureHint,
+  readCachedDisplayPicture,
 } from './utils/cmsStorage';
 import {
   buildJournalShareUrl,
   decodeJournalFromHash,
   extractJournalSlugFromPath,
+  extractShareParams,
 } from './utils/cmsValidation';
-import { downloadBukarrCv } from './utils/cvPdf';
+import { downloadBukarrCv, downloadCustomCv } from './utils/cvPdf';
 import { getJournalEntryBySlug, getProjectBySlug } from './utils/portfolio';
 import {
   applyThemeToDocument,
@@ -74,6 +81,13 @@ export default function App() {
   const [isLoadingProjects, setIsLoadingProjects] = useState(true);
   const [projectsError, setProjectsError] = useState<string | null>(null);
 
+  const [designs, setDesigns] = useState<GraphicDesignPiece[]>([]);
+  const [isLoadingDesigns, setIsLoadingDesigns] = useState(true);
+  const [designsError, setDesignsError] = useState<string | null>(null);
+  const [initialDesignOpenId, setInitialDesignOpenId] = useState<string | null>(
+    null
+  );
+
   const [certificates, setCertificates] = useState<CertificateItem[]>([]);
   const [isLoadingCerts, setIsLoadingCerts] = useState(true);
   const [certsError, setCertsError] = useState<string | null>(null);
@@ -83,7 +97,12 @@ export default function App() {
   const [journalError, setJournalError] = useState<string | null>(null);
 
   const [displayPicture, setDisplayPicture] =
-    useState<DisplayPictureItem | null>(null);
+    useState<DisplayPictureItem | null>(() => readCachedDisplayPicture());
+  const [isLoadingDisplayPicture, setIsLoadingDisplayPicture] = useState<boolean>(
+    () => !readCachedDisplayPicture() && hasCustomDisplayPictureHint()
+  );
+  const [customCv, setCustomCv] = useState<CustomCvItem | null>(null);
+  const handledShareSearchRef = useRef(false);
 
   const [theme, setTheme] = useState<ThemeMode>(() => {
     if (typeof window === 'undefined') {
@@ -138,6 +157,23 @@ export default function App() {
     }
   }, []);
 
+  const loadDesigns = useCallback(async () => {
+    setIsLoadingDesigns(true);
+    setDesignsError(null);
+    try {
+      const loaded = await fetchDesigns();
+      setDesigns(loaded);
+    } catch (err) {
+      setDesignsError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load graphic design showcase.'
+      );
+    } finally {
+      setIsLoadingDesigns(false);
+    }
+  }, []);
+
   const loadCertificates = useCallback(async () => {
     setIsLoadingCerts(true);
     setCertsError(null);
@@ -174,22 +210,70 @@ export default function App() {
       setDisplayPicture(loaded);
     } catch {
       setDisplayPicture(null);
+    } finally {
+      setIsLoadingDisplayPicture(false);
+    }
+  }, []);
+
+  const loadCustomCv = useCallback(async () => {
+    try {
+      const loaded = await fetchCustomCv();
+      setCustomCv(loaded);
+    } catch {
+      setCustomCv(null);
     }
   }, []);
 
   useEffect(() => {
     if (!isAdminRoute) {
       void loadProjects();
+      void loadDesigns();
       void loadCertificates();
       void loadJournalEntries();
       void loadDisplayPicture();
+      void loadCustomCv();
     }
   }, [
     isAdminRoute,
     loadProjects,
+    loadDesigns,
     loadCertificates,
     loadJournalEntries,
     loadDisplayPicture,
+    loadCustomCv,
+  ]);
+
+  // Open shared ?project=<slug> or ?design=<id> links automatically on load
+  useEffect(() => {
+    if (isAdminRoute || isJournalArticleRoute || handledShareSearchRef.current) {
+      return;
+    }
+    if (typeof window === 'undefined') return;
+    const { projectSlug, designId } = extractShareParams(window.location.search);
+    if (!projectSlug && !designId) {
+      handledShareSearchRef.current = true;
+      return;
+    }
+
+    if (projectSlug && !isLoadingProjects) {
+      const matched = getProjectBySlug(projects, projectSlug);
+      if (matched) {
+        setSelectedProjectSlug(matched.slug);
+      }
+      handledShareSearchRef.current = true;
+    } else if (designId && !isLoadingDesigns) {
+      if (designs.some((piece) => piece.id === designId)) {
+        setInitialDesignOpenId(designId);
+      }
+      handledShareSearchRef.current = true;
+    }
+  }, [
+    isAdminRoute,
+    isJournalArticleRoute,
+    isLoadingProjects,
+    isLoadingDesigns,
+    projects,
+    designs,
   ]);
 
   const handleToggleTheme = () => {
@@ -219,14 +303,36 @@ export default function App() {
 
   const selectedProject = getProjectBySlug(projects, selectedProjectSlug);
 
+  // Auto-hide empty dynamic sections once loaded cleanly
+  const showProjectsSection =
+    isLoadingProjects || Boolean(projectsError) || projects.length > 0;
+  const showDesignsSection =
+    isLoadingDesigns || Boolean(designsError) || designs.length > 0;
+  const showCertsSection =
+    isLoadingCerts || Boolean(certsError) || certificates.length > 0;
+  const showJournalSection =
+    isLoadingJournal || Boolean(journalError) || journalEntries.length > 0;
+
+  const visibleSectionIds = OBSERVED_SECTIONS.filter((id) => {
+    if (id === 'projects') return showProjectsSection;
+    if (id === 'design') return showDesignsSection;
+    if (id === 'certifications') return showCertsSection;
+    if (id === 'journal') return showJournalSection;
+    return true;
+  });
+
   const isAnyOverlayOpen =
     Boolean(selectedProject) ||
     isDesignLightboxOpen ||
     isCertLightboxOpen ||
     isJournalOpen;
 
+  const visibleSectionsKey = visibleSectionIds.join(',');
+
   const { scrollToTarget } = usePortfolioMotion({
-    isOverlayOpen: isAnyOverlayOpen || isAdminRoute || isJournalArticleRoute,
+    isOverlayOpen: isAnyOverlayOpen,
+    disabled: isAdminRoute || isJournalArticleRoute,
+    layoutKey: visibleSectionsKey,
   });
 
   useEffect(() => {
@@ -287,6 +393,15 @@ export default function App() {
   }, [isAdminRoute]);
 
   const handleNavigateSection = (sectionId: string) => {
+    if (
+      sectionId !== 'top' &&
+      !visibleSectionIds.includes(sectionId) &&
+      typeof document !== 'undefined' &&
+      !document.getElementById(sectionId)
+    ) {
+      scrollToTarget('experience');
+      return;
+    }
     scrollToTarget(sectionId);
   };
 
@@ -298,6 +413,10 @@ export default function App() {
   };
 
   const handleDownloadCv = () => {
+    if (customCv) {
+      downloadCustomCv(customCv);
+      return;
+    }
     downloadBukarrCv({ projects, certifications: certificates });
   };
 
@@ -311,9 +430,11 @@ export default function App() {
           onOpenJournalArticle={handleOpenJournalArticle}
           onPublicPortfolioRefresh={() => {
             void loadProjects();
+            void loadDesigns();
             void loadCertificates();
             void loadJournalEntries();
             void loadDisplayPicture();
+            void loadCustomCv();
           }}
         />
       </MotionConfig>
@@ -351,6 +472,7 @@ export default function App() {
 
         <Navbar
           activeSection={activeSection}
+          visibleSectionIds={visibleSectionIds}
           theme={theme}
           onToggleTheme={handleToggleTheme}
           onNavigateSection={handleNavigateSection}
@@ -360,6 +482,7 @@ export default function App() {
         <main id="main-content">
           <HeroSection
             displayPicture={displayPicture}
+            isDisplayPictureLoading={isLoadingDisplayPicture}
             onNavigateSection={handleNavigateSection}
             onContactClick={handleContactClick}
             onDownloadCv={handleDownloadCv}
@@ -367,39 +490,58 @@ export default function App() {
 
           <AboutSection onDownloadCv={handleDownloadCv} />
 
-          <SelectedProjectsSection
-            projects={projects}
-            isLoading={isLoadingProjects}
-            error={projectsError}
-            onRetry={() => void loadProjects()}
-            onSelectProject={setSelectedProjectSlug}
-          />
+          {showProjectsSection && (
+            <SelectedProjectsSection
+              projects={projects}
+              isLoading={isLoadingProjects}
+              error={projectsError}
+              onRetry={() => void loadProjects()}
+              onSelectProject={setSelectedProjectSlug}
+            />
+          )}
 
-          <GraphicDesignSection onLightboxChange={setIsDesignLightboxOpen} />
+          {showDesignsSection && (
+            <GraphicDesignSection
+              designs={designs}
+              isLoading={isLoadingDesigns}
+              error={designsError}
+              onRetry={() => void loadDesigns()}
+              initialOpenId={initialDesignOpenId}
+              onClearInitialOpenId={() => setInitialDesignOpenId(null)}
+              onLightboxChange={setIsDesignLightboxOpen}
+            />
+          )}
 
           <ExperienceSection />
 
-          <CertificationsSection
-            certificates={certificates}
-            isLoading={isLoadingCerts}
-            error={certsError}
-            onRetry={() => void loadCertificates()}
-            onLightboxChange={setIsCertLightboxOpen}
-          />
+          {showCertsSection && (
+            <CertificationsSection
+              certificates={certificates}
+              isLoading={isLoadingCerts}
+              error={certsError}
+              onRetry={() => void loadCertificates()}
+              onLightboxChange={setIsCertLightboxOpen}
+            />
+          )}
 
-          <JournalSection
-            entries={journalEntries}
-            isLoading={isLoadingJournal}
-            error={journalError}
-            onRetry={() => void loadJournalEntries()}
-            onReaderChange={setIsJournalOpen}
-            onOpenStandalone={handleOpenJournalArticle}
-          />
+          {showJournalSection && (
+            <JournalSection
+              entries={journalEntries}
+              isLoading={isLoadingJournal}
+              error={journalError}
+              onRetry={() => void loadJournalEntries()}
+              onReaderChange={setIsJournalOpen}
+              onOpenStandalone={handleOpenJournalArticle}
+            />
+          )}
 
-          <ContactSection nameInputRef={nameInputRef} />
+          <ContactSection nameInputRef={nameInputRef} theme={theme} />
         </main>
 
-        <Footer onNavigateSection={handleNavigateSection} />
+        <Footer
+          visibleSectionIds={visibleSectionIds}
+          onNavigateSection={handleNavigateSection}
+        />
 
         <CaseStudyModal
           projects={projects}

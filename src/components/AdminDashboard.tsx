@@ -8,6 +8,7 @@ import {
   Loader2,
   LogOut,
   Moon,
+  Settings,
   Sun,
   UserRound,
   X,
@@ -15,14 +16,17 @@ import {
 import { useCallback, useEffect, useState } from 'react';
 import type {
   CertificateItem,
+  CustomCvItem,
   DisplayPictureItem,
   GraphicDesignPiece,
   JournalEntry,
+  PortfolioBackupSnapshot,
   TechProjectItem,
 } from '../data/portfolioData';
 import {
   fetchAdminSession,
   fetchCertificates,
+  fetchCustomCv,
   fetchDesigns,
   fetchDisplayPicture,
   fetchJournalEntries,
@@ -37,13 +41,15 @@ import { AdminDesignsTab } from './admin/AdminDesignsTab';
 import { AdminDisplayPictureTab } from './admin/AdminDisplayPictureTab';
 import { AdminJournalTab } from './admin/AdminJournalTab';
 import { AdminProjectsTab } from './admin/AdminProjectsTab';
+import { AdminSettingsTab } from './admin/AdminSettingsTab';
 
 type AdminTab =
   | 'designs'
   | 'certificates'
   | 'projects'
   | 'journal'
-  | 'display-picture';
+  | 'display-picture'
+  | 'settings';
 
 interface AdminDashboardProps {
   theme: ThemeMode;
@@ -70,6 +76,7 @@ export function AdminDashboard({
   const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
   const [displayPicture, setDisplayPicture] =
     useState<DisplayPictureItem | null>(null);
+  const [customCv, setCustomCv] = useState<CustomCvItem | null>(null);
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [notice, setNotice] = useState<{
     type: 'success' | 'error';
@@ -97,18 +104,21 @@ export function AdminDashboard({
         loadedProjects,
         loadedJournal,
         loadedDisplayPicture,
+        loadedCustomCv,
       ] = await Promise.all([
         fetchDesigns(),
         fetchCertificates(),
         fetchProjects(),
         fetchJournalEntries(),
         fetchDisplayPicture(),
+        fetchCustomCv(),
       ]);
       setDesigns(loadedDesigns);
       setCertificates(loadedCerts);
       setProjects(loadedProjects);
       setJournalEntries(loadedJournal);
       setDisplayPicture(loadedDisplayPicture);
+      setCustomCv(loadedCustomCv);
     } catch (err) {
       setNotice({
         type: 'error',
@@ -369,6 +379,25 @@ export function AdminDashboard({
               />
               <span>Display Picture</span>
             </button>
+
+            <button
+              type="button"
+              role="tab"
+              data-testid="admin-tab-settings"
+              aria-selected={activeTab === 'settings'}
+              onClick={() => setActiveTab('settings')}
+              className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                activeTab === 'settings'
+                  ? 'border-accent bg-elevated text-ink'
+                  : 'border-hairline bg-surface text-ink-secondary hover:border-ink-muted hover:text-ink'
+              }`}
+            >
+              <Settings
+                className="h-3.5 w-3.5 text-accent"
+                aria-hidden="true"
+              />
+              <span>Settings &amp; Backup</span>
+            </button>
           </div>
         </div>
 
@@ -448,6 +477,32 @@ export function AdminDashboard({
                 <AdminDisplayPictureTab
                   current={displayPicture}
                   onChange={setDisplayPicture}
+                  onNotify={handleNotify}
+                />
+              )}
+              {activeTab === 'settings' && (
+                <AdminSettingsTab
+                  counts={{
+                    designs: designs.length,
+                    certificates: certificates.length,
+                    projects: projects.length,
+                    journal: journalEntries.length,
+                    hasDisplayPicture: Boolean(displayPicture?.imageUrl),
+                  }}
+                  customCv={customCv}
+                  onCustomCvChange={(next) => {
+                    setCustomCv(next);
+                    onPublicPortfolioRefresh?.();
+                  }}
+                  onBackupImported={(snapshot: PortfolioBackupSnapshot) => {
+                    setDesigns(snapshot.designs);
+                    setCertificates(snapshot.certificates);
+                    setProjects(snapshot.projects);
+                    setJournalEntries(snapshot.journal);
+                    setDisplayPicture(snapshot.displayPicture);
+                    setCustomCv(snapshot.customCv);
+                    onPublicPortfolioRefresh?.();
+                  }}
                   onNotify={handleNotify}
                 />
               )}

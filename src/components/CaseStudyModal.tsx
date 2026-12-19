@@ -1,6 +1,8 @@
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   ExternalLink,
   Github,
   X,
@@ -8,7 +10,11 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import type { TechProjectItem } from '../data/portfolioData';
-import { getPrimaryProjectImage } from '../utils/cmsValidation';
+import { copyTextToClipboard } from '../utils/clipboard';
+import {
+  buildProjectShareUrl,
+  getPrimaryProjectImage,
+} from '../utils/cmsValidation';
 import { getAdjacentProjectSlugs, getProjectBySlug } from '../utils/portfolio';
 import { EditorialMediaFrame } from './EditorialMediaFrame';
 
@@ -26,8 +32,10 @@ export function CaseStudyModal({
   onClose,
 }: CaseStudyModalProps) {
   const [activeImageId, setActiveImageId] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   useEffect(() => {
+    setCopiedLink(false);
     if (!project) {
       setActiveImageId(null);
       return;
@@ -35,6 +43,16 @@ export function CaseStudyModal({
     const primary = getPrimaryProjectImage(project.images);
     setActiveImageId(primary?.id ?? null);
   }, [project]);
+
+  const handleCopyProjectLink = async () => {
+    if (!project) return;
+    const shareUrl = buildProjectShareUrl(project.slug);
+    const ok = await copyTextToClipboard(shareUrl);
+    if (ok) {
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2400);
+    }
+  };
 
   const { prevSlug, nextSlug } = getAdjacentProjectSlugs(
     projects,
@@ -101,14 +119,38 @@ export function CaseStudyModal({
                 <span>{project.categoryLabel}</span>
               </div>
 
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Close project brief"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-hairline bg-elevated text-ink transition-colors duration-150 hover:border-accent cursor-pointer"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="project-modal-copy-link"
+                  onClick={() => void handleCopyProjectLink()}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-hairline bg-elevated px-3 text-xs font-medium text-ink transition-colors duration-150 hover:border-accent hover:text-accent cursor-pointer"
+                >
+                  {copiedLink ? (
+                    <>
+                      <Check
+                        className="h-3.5 w-3.5 text-accent"
+                        aria-hidden="true"
+                      />
+                      <span>Link Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Copy Link</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close project brief"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-hairline bg-elevated text-ink transition-colors duration-150 hover:border-accent cursor-pointer"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
             </div>
 
             <div className="border-b border-hairline bg-canvas">

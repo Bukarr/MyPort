@@ -12,6 +12,7 @@ import type { JournalEntry, JournalTopic } from '../data/portfolioData';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { buildJournalShareUrl } from '../utils/cmsValidation';
 import { filterJournalEntries } from '../utils/portfolio';
+import { RichArticleBody } from './RichArticleBody';
 
 const JOURNAL_TABS: { id: JournalTopic; label: string }[] = [
   { id: 'all', label: 'All Entries' },
@@ -314,10 +315,11 @@ export function JournalSection({
                   {activeEntry.title}
                 </h3>
 
-                <div className="mt-6 space-y-4 border-t border-hairline pt-6 text-[15px] font-normal leading-[1.76] text-ink-secondary">
-                  {activeEntry.paragraphs.map((paragraph, idx) => (
-                    <p key={`${activeEntry.slug}-p-${idx}`}>{paragraph}</p>
-                  ))}
+                <div className="mt-6 border-t border-hairline pt-6">
+                  <RichArticleBody
+                    paragraphs={activeEntry.paragraphs}
+                    keyPrefix={activeEntry.slug}
+                  />
                 </div>
 
                 <div className="mt-8 flex flex-wrap items-center gap-3 border-t border-hairline pt-6">

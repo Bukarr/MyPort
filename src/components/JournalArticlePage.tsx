@@ -11,6 +11,7 @@ import { PROFILE, type JournalEntry } from '../data/portfolioData';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { buildJournalShareUrl } from '../utils/cmsValidation';
 import type { ThemeMode } from '../utils/theme';
+import { RichArticleBody } from './RichArticleBody';
 
 interface JournalArticlePageProps {
   entry: JournalEntry | null;
@@ -155,10 +156,11 @@ export function JournalArticlePage({
               {entry.summary}
             </p>
 
-            <div className="mt-8 space-y-5 border-t border-hairline pt-8 text-[16px] font-normal leading-[1.82] text-ink-secondary">
-              {entry.paragraphs.map((paragraph, idx) => (
-                <p key={`${entry.slug}-p-${idx}`}>{paragraph}</p>
-              ))}
+            <div className="mt-8 border-t border-hairline pt-8">
+              <RichArticleBody
+                paragraphs={entry.paragraphs}
+                keyPrefix={entry.slug}
+              />
             </div>
 
             <div className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t border-hairline pt-6">

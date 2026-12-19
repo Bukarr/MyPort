@@ -1,17 +1,25 @@
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   ArrowUpRight,
+  Bold,
   BookOpen,
   Check,
+  Code,
   Copy,
+  Heading2,
+  Italic,
   Link2,
+  List,
   Loader2,
   Pencil,
   Plus,
+  Quote,
   Trash2,
   X,
 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import {
   JOURNAL_TOPIC_OPTIONS,
   type JournalEntry,
@@ -21,6 +29,7 @@ import { copyTextToClipboard } from '../../utils/clipboard';
 import {
   createAdminJournalEntry,
   deleteAdminJournalEntry,
+  reorderAdminJournalEntries,
   updateAdminJournalEntry,
 } from '../../utils/cmsStorage';
 import {
@@ -28,9 +37,11 @@ import {
   mergeItemOnUpdate,
   parseParagraphs,
   removeItemById,
+  reorderListItems,
   validateJournalFormInput,
   type JournalFormErrors,
 } from '../../utils/cmsValidation';
+import { RichArticleBody } from '../RichArticleBody';
 
 interface AdminJournalTabProps {
   items: JournalEntry[];
@@ -73,6 +84,69 @@ export function AdminJournalTab({
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const contentRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const applyFormat = (
+    kind: 'h2' | 'bold' | 'italic' | 'code' | 'list' | 'quote'
+  ) => {
+    const el = contentRef.current;
+    const start = el ? el.selectionStart : content.length;
+    const end = el ? el.selectionEnd : content.length;
+    const selected = content.slice(start, end);
+
+    let insertion = '';
+    let cursorOffset = 0;
+
+    switch (kind) {
+      case 'h2': {
+        const prefix = start > 0 && content[start - 1] !== '\n' ? '\n\n' : '';
+        insertion = `${prefix}## ${selected || 'Section Heading'}`;
+        cursorOffset = insertion.length;
+        break;
+      }
+      case 'bold':
+        insertion = `**${selected || 'bold text'}**`;
+        cursorOffset = insertion.length;
+        break;
+      case 'italic':
+        insertion = `*${selected || 'italic text'}*`;
+        cursorOffset = insertion.length;
+        break;
+      case 'code':
+        insertion = `\`${selected || 'code'}\``;
+        cursorOffset = insertion.length;
+        break;
+      case 'list': {
+        const prefix = start > 0 && content[start - 1] !== '\n' ? '\n\n' : '';
+        const body = selected
+          ? selected
+              .split('\n')
+              .map((line) => (line.trim() ? `- ${line.trim()}` : ''))
+              .filter(Boolean)
+              .join('\n')
+          : '- First point\n- Second point';
+        insertion = `${prefix}${body}`;
+        cursorOffset = insertion.length;
+        break;
+      }
+      case 'quote': {
+        const prefix = start > 0 && content[start - 1] !== '\n' ? '\n\n' : '';
+        insertion = `${prefix}> ${selected || 'Quoted takeaway'}`;
+        cursorOffset = insertion.length;
+        break;
+      }
+    }
+
+    const nextContent = content.slice(0, start) + insertion + content.slice(end);
+    setContent(nextContent);
+    setFormErrors((prev) => ({ ...prev, content: undefined }));
+    if (el) {
+      window.requestAnimationFrame(() => {
+        el.focus();
+        el.setSelectionRange(start + cursorOffset, start + cursorOffset);
+      });
+    }
+  };
 
   const resetForm = (entry: JournalEntry | null) => {
     if (entry) {
@@ -218,6 +292,26 @@ export function AdminJournalTab({
       });
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleMove = async (index: number, direction: -1 | 1) => {
+    const reordered = reorderListItems(items, index, direction);
+    if (reordered === items) return;
+    onItemsChange(reordered);
+    try {
+      const saved = await reorderAdminJournalEntries(
+        reordered.map((item) => item.id)
+      );
+      onItemsChange(saved);
+      onNotify({ type: 'success', message: 'Journal order updated.' });
+    } catch (err) {
+      onItemsChange(items);
+      onNotify({
+        type: 'error',
+        message:
+          err instanceof Error ? err.message : 'Unable to reorder articles.',
+      });
     }
   };
 
@@ -392,18 +486,47 @@ export function AdminJournalTab({
             </div>
 
             <div>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label
                   htmlFor="admin-journal-content"
                   className="block font-mono text-xs text-ink-secondary"
                 >
-                  Full Article Body
+                  Full Article Body (Supports Rich Formatting)
                 </label>
                 <span className="font-mono text-[11px] text-ink-muted">
-                  Separate paragraphs with a blank line
+                  Separate blocks with a blank line
                 </span>
               </div>
+
+              <div
+                role="toolbar"
+                aria-label="Article formatting tools"
+                className="mt-2 flex flex-wrap items-center gap-1.5 rounded-t-lg border border-b-0 border-hairline bg-elevated px-2.5 py-2"
+              >
+                {[
+                  { id: 'h2' as const, label: 'Heading', Icon: Heading2 },
+                  { id: 'bold' as const, label: 'Bold', Icon: Bold },
+                  { id: 'italic' as const, label: 'Italic', Icon: Italic },
+                  { id: 'code' as const, label: 'Code', Icon: Code },
+                  { id: 'list' as const, label: 'List', Icon: List },
+                  { id: 'quote' as const, label: 'Quote', Icon: Quote },
+                ].map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    data-testid={`journal-format-${id}`}
+                    onClick={() => applyFormat(id)}
+                    title={label}
+                    className="inline-flex h-8 items-center gap-1 rounded-md border border-hairline bg-surface px-2.5 text-[11px] font-medium text-ink transition-colors hover:border-accent hover:text-accent cursor-pointer"
+                  >
+                    <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+
               <textarea
+                ref={contentRef}
                 id="admin-journal-content"
                 data-testid="admin-journal-content"
                 rows={9}
@@ -412,8 +535,10 @@ export function AdminJournalTab({
                   setContent(e.target.value);
                   setFormErrors((prev) => ({ ...prev, content: undefined }));
                 }}
-                placeholder={'Write your opening paragraph here.\n\nPress Enter twice to start a new paragraph.'}
-                className="mt-2 w-full rounded-lg border border-hairline bg-canvas px-4 py-3 text-sm leading-relaxed text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
+                placeholder={
+                  '## Opening Heading\n\nWrite with **bold**, *italic*, `code`, or [links](https://example.com).\n\n- Bullet one\n- Bullet two'
+                }
+                className="w-full rounded-b-lg border border-hairline bg-canvas px-4 py-3 text-sm leading-relaxed text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
               />
               {formErrors.content && (
                 <p role="alert" className="mt-1.5 text-xs text-danger">
@@ -534,10 +659,19 @@ export function AdminJournalTab({
                     'Your short article excerpt appears here on the public Journal section.'}
                 </p>
                 {previewParagraphs.length > 0 && (
-                  <p className="mt-4 border-t border-hairline pt-3 font-mono text-[11px] text-ink-muted">
-                    {previewParagraphs.length} paragraph
-                    {previewParagraphs.length === 1 ? '' : 's'} ready to publish
-                  </p>
+                  <div
+                    data-testid="journal-live-rich-preview"
+                    className="mt-4 max-h-64 overflow-y-auto border-t border-hairline pt-4"
+                  >
+                    <p className="mb-2 font-mono text-[10px] uppercase tracking-wide text-accent">
+                      Formatted Body Preview
+                    </p>
+                    <RichArticleBody
+                      paragraphs={previewParagraphs}
+                      keyPrefix="journal-preview"
+                      compact
+                    />
+                  </div>
                 )}
               </article>
             </div>
@@ -686,7 +820,7 @@ export function AdminJournalTab({
         </div>
       ) : (
         <ul className="mt-6 space-y-3" data-testid="admin-journal-list">
-          {items.map((entry) => {
+          {items.map((entry, idx) => {
             const isConfirming = confirmDeleteId === entry.id;
             const isDeleting = deletingId === entry.id;
             const isCopied = copiedId === entry.id;
@@ -743,6 +877,30 @@ export function AdminJournalTab({
                     </>
                   ) : (
                     <>
+                      {items.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            data-testid={`admin-move-up-journal-${entry.id}`}
+                            aria-label={`Move ${entry.title} up`}
+                            onClick={() => void handleMove(idx, -1)}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-hairline bg-surface text-ink transition-colors hover:border-accent cursor-pointer disabled:opacity-40"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === items.length - 1}
+                            data-testid={`admin-move-down-journal-${entry.id}`}
+                            aria-label={`Move ${entry.title} down`}
+                            onClick={() => void handleMove(idx, 1)}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-hairline bg-surface text-ink transition-colors hover:border-accent cursor-pointer disabled:opacity-40"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         data-testid={`admin-copy-journal-${entry.id}`}
