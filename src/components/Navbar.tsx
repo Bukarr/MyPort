@@ -83,8 +83,8 @@ export function Navbar({
           <img
             src={
               isLight
-                ? '/assets/brand/bukarr-logo-light.png'
-                : '/assets/brand/bukarr-logo-dark.png'
+                ? '/assets/brand/bukarr-logo-light.png?v=2'
+                : '/assets/brand/bukarr-logo-dark.png?v=2'
             }
             alt="BUKARR"
             width={36}

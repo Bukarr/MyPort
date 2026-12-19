@@ -1,35 +1,46 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  createSessionToken,
-  hashAdminPassword,
-  isTrustedMutationOrigin,
-  parseCookies,
-  verifyEnvAdminPassword,
-  verifySessionToken,
-  verifyStoredAdminPassword,
-} from '../../server/cmsAuth';
-import {
   ABOUT_JOURNEY,
   EXPERIENCE_TIMELINE,
+  GRAPHIC_DESIGN_CATEGORIES,
+  GROWING_INTERESTS,
   JOURNAL_ENTRIES,
   PROFILE,
+  TECH_STACK,
   type CertificateItem,
   type GraphicDesignPiece,
+  type JournalEntry,
   type TechProjectImage,
   type TechProjectItem,
 } from '../data/portfolioData';
 import {
+  buildCertificateRecord,
+  buildDesignRecord,
+  buildDisplayPictureRecord,
+  buildJournalRecord,
+  buildProjectRecord,
+  buildUpdatedJournalRecord,
+  hashPasscode,
+  reindexProjects,
+  verifyPasscode,
+} from './cmsStorage';
+import {
+  buildJournalShareUrl,
+  decodeJournalFromHash,
+  extractJournalSlugFromPath,
   getPrimaryProjectImage,
   isValidOptionalHttpUrl,
   normalizeProjectImages,
   parseHighlightList,
+  parseParagraphs,
   parseTagList,
   removeProjectImageById,
   reorderProjectImages,
   setPrimaryProjectImage,
   validateAdminPasswordStrength,
   validateCertificateFormInput,
+  validateJournalFormInput,
   validateProjectFormInput,
 } from './cmsValidation';
 import { generateBukarrCvPdfBytes } from './cvPdf';
@@ -61,6 +72,8 @@ import {
   resolveInitialTheme,
 } from './theme';
 
+const SAMPLE_DATA_URL = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+
 function makeMockDesign(id: string, title: string): GraphicDesignPiece {
   const now = '2026-12-12T00:00:00.000Z';
   return {
@@ -69,7 +82,7 @@ function makeMockDesign(id: string, title: string): GraphicDesignPiece {
     description: `Description for ${title}`,
     categoryLabel: 'Event Flyer',
     format: 'WebP · 1200×1500',
-    imageUrl: `/api/cms/assets/${id}.webp`,
+    imageUrl: SAMPLE_DATA_URL,
     imageAlt: `${title} — Event Flyer`,
     width: 1200,
     height: 1500,
@@ -90,7 +103,7 @@ function makeMockProject(slug: string, title: string): TechProjectItem {
     categoryLabel: 'Full-Stack Web Platform',
     role: 'Lead Developer',
     overview: `${title} architectural overview for testing navigation.`,
-    architectureNote: 'Modular API and typed client.',
+    architectureNote: 'Modular browser-local architecture.',
     technologies: ['TypeScript', 'React'],
     highlights: ['Clean architecture'],
     diagramVariant: 'systems-blueprint',
@@ -100,52 +113,69 @@ function makeMockProject(slug: string, title: string): TechProjectItem {
   };
 }
 
-test('server cmsAuth hashes, verifies passwords, signs session tokens, and validates CSRF origins', () => {
-  const cred = hashAdminPassword('StrongPass123!');
-  assert.equal(verifyStoredAdminPassword('StrongPass123!', cred), true);
-  assert.equal(verifyStoredAdminPassword('WrongPass123!', cred), false);
+test('frontend Web Crypto passcode hashing and CMS record builders validate and normalize records', async () => {
+  const record = await hashPasscode('StrongPass123!', 1000);
+  assert.equal(await verifyPasscode('StrongPass123!', record), true);
+  assert.equal(await verifyPasscode('WrongPass123!', record), false);
 
-  assert.equal(verifyEnvAdminPassword('EnvSecret99', 'EnvSecret99'), true);
-  assert.equal(verifyEnvAdminPassword('EnvSecret00', 'EnvSecret99'), false);
-
-  const secret = 'test-hmac-secret-key';
-  const token = createSessionToken(secret, 1000, 5000);
-  const verified = verifySessionToken(token, secret, 2000);
-  assert.equal(verified?.sub, 'admin');
-
-  // Expired token fails
-  assert.equal(verifySessionToken(token, secret, 7000), null);
-  // Tampered token fails
-  assert.equal(verifySessionToken(`${token}x`, secret, 2000), null);
-
-  assert.deepEqual(parseCookies('foo=bar; bukarr_admin_session=abc.123'), {
-    foo: 'bar',
-    bukarr_admin_session: 'abc.123',
+  const design = buildDesignRecord({
+    title: 'DevFest Poster',
+    description: 'Editorial poster for GDG Zaria community summit.',
+    categoryLabel: 'Event Flyer',
+    format: 'WebP · 1200×1500',
+    imageDataUrl: SAMPLE_DATA_URL,
   });
+  assert.equal(design.title, 'DevFest Poster');
+  assert.ok(design.imageUrl.startsWith('data:image/webp;base64,'));
 
-  assert.equal(
-    isTrustedMutationOrigin({
-      originHeader: 'http://localhost:3000',
-      hostHeader: 'localhost:3000',
-      requestedWithHeader: 'bukarr-admin',
-    }),
-    true
+  const cert = buildCertificateRecord({
+    title: 'Huawei HCIA Cloud Computing',
+    issuer: 'Huawei ICT Academy',
+    issueDate: 'Nov 2025',
+    kind: 'Professional Certification',
+    detail: 'Cloud compute, virtualization, and network infrastructure.',
+    imageDataUrl: SAMPLE_DATA_URL,
+  });
+  assert.equal(cert.issuer, 'Huawei ICT Academy');
+
+  const p1 = buildProjectRecord(
+    {
+      title: 'Syllabix',
+      tagline: 'Offline lesson workspace for Nigerian teachers',
+      categoryLabel: 'Full-Stack Web Platform',
+      role: 'Lead Developer',
+      overview: 'Structured offline-first workspace for drafting and exporting teaching materials.',
+      technologies: ['React', 'TypeScript'],
+      highlights: ['Offline local storage'],
+      diagramVariant: 'systems-blueprint',
+      images: [
+        { imageDataUrl: SAMPLE_DATA_URL, isPrimary: false },
+        { imageDataUrl: SAMPLE_DATA_URL, isPrimary: true },
+      ],
+    },
+    []
   );
-  assert.equal(
-    isTrustedMutationOrigin({
-      originHeader: 'https://evil.example',
-      hostHeader: 'localhost:3000',
-      requestedWithHeader: 'bukarr-admin',
-    }),
-    false
+  const p2 = buildProjectRecord(
+    {
+      title: 'Syllabix',
+      tagline: 'Second edition workspace for school curriculum planning',
+      categoryLabel: 'Full-Stack Web Platform',
+      role: 'Lead Developer',
+      overview: 'Second project with duplicate title generates unique slug automatically.',
+      technologies: ['React'],
+      highlights: [],
+      diagramVariant: 'typography-grid',
+      images: [],
+    },
+    [p1]
   );
-  assert.equal(
-    isTrustedMutationOrigin({
-      originHeader: 'http://localhost:3000',
-      hostHeader: 'localhost:3000',
-      requestedWithHeader: undefined,
-    }),
-    false
+
+  assert.equal(p1.slug, 'syllabix');
+  assert.equal(p2.slug, 'syllabix-2');
+  assert.equal(p1.images[1].isPrimary, true);
+  assert.deepEqual(
+    reindexProjects([p2]).map((p) => p.index),
+    ['01']
   );
 });
 
@@ -208,19 +238,19 @@ test('multi-image tech project helpers enforce primary selection, reordering, an
   const images: TechProjectImage[] = [
     {
       id: 'img-1',
-      imageUrl: '/api/cms/assets/1.webp',
+      imageUrl: SAMPLE_DATA_URL,
       alt: 'Screen 1',
       isPrimary: true,
     },
     {
       id: 'img-2',
-      imageUrl: '/api/cms/assets/2.webp',
+      imageUrl: SAMPLE_DATA_URL,
       alt: 'Screen 2',
       isPrimary: false,
     },
     {
       id: 'img-3',
-      imageUrl: '/api/cms/assets/3.webp',
+      imageUrl: SAMPLE_DATA_URL,
       alt: 'Screen 3',
       isPrimary: false,
     },
@@ -244,10 +274,10 @@ test('multi-image tech project helpers enforce primary selection, reordering, an
   );
   assert.equal(getPrimaryProjectImage(afterRemovingPrimary)?.id, 'img-1');
 
-  assert.deepEqual(parseTagList('Next.js, TypeScript, Next.js, Tailwind CSS'), [
-    'Next.js',
+  assert.deepEqual(parseTagList('React, TypeScript, React, Python'), [
+    'React',
     'TypeScript',
-    'Tailwind CSS',
+    'Python',
   ]);
   assert.deepEqual(parseHighlightList('- Fast offline sync\n• Clean UI'), [
     'Fast offline sync',
@@ -353,12 +383,51 @@ test('design validation, image sizing, and immutable gallery mutations work accu
 });
 
 test('filterJournalEntries, getJournalEntryBySlug, validateContactForm, and WhatsApp URL work', () => {
-  assert.equal(filterJournalEntries(JOURNAL_ENTRIES, 'all').length, 3);
-  assert.equal(filterJournalEntries(JOURNAL_ENTRIES, 'education').length, 1);
+  assert.equal(JOURNAL_ENTRIES.length, 0);
+
+  const sampleJournal: JournalEntry[] = [
+    buildJournalRecord(
+      {
+        title: 'Teaching Digital Foundations in Zaria',
+        topic: 'education',
+        publishedLabel: 'Dec 2026',
+        summary: 'Practical notes from secondary classroom computing lessons.',
+        content: 'First paragraph about classroom clarity.\n\nSecond paragraph about hands-on exercises.',
+      },
+      []
+    ),
+    buildJournalRecord(
+      {
+        title: 'Practical Python Workflows for AI & ML',
+        topic: 'ai',
+        publishedLabel: 'Nov 2026',
+        summary: 'Exploring foundational machine learning ideas with Python.',
+        content: 'Introduction to Python scripts and data preparation.\n\nExperimenting with applied Gemma ideas.',
+        externalUrl: 'https://dev.to/bukarr/python-ai-ml',
+        externalLabel: 'Read on DEV',
+      },
+      []
+    ),
+    buildJournalRecord(
+      {
+        title: 'Cloud Storage Fundamentals',
+        topic: 'cloud',
+        publishedLabel: 'Oct 2026',
+        summary: 'Core cloud compute and storage notes from HCIA study.',
+        content: 'Understanding compute instances, buckets, and resilient web hosting.',
+      },
+      []
+    ),
+  ];
+
+  assert.equal(filterJournalEntries(sampleJournal, 'all').length, 3);
+  assert.equal(filterJournalEntries(sampleJournal, 'education').length, 1);
+  assert.equal(filterJournalEntries(sampleJournal, 'ai').length, 1);
+  assert.equal(filterJournalEntries(sampleJournal, 'cloud').length, 1);
 
   const article = getJournalEntryBySlug(
-    JOURNAL_ENTRIES,
-    'building-syllabix-for-nigerian-teachers'
+    sampleJournal,
+    'practical-python-workflows-for-ai-ml'
   );
   assert.ok(article?.externalUrl?.includes('dev.to/bukarr'));
 
@@ -380,11 +449,154 @@ test('filterJournalEntries, getJournalEntryBySlug, validateContactForm, and What
   assert.ok(url.startsWith('https://wa.me/2348027957871?text='));
 });
 
-test('EXPERIENCE_TIMELINE is ordered chronologically and includes Ibrahim Bello & Logos Circle Zaria', () => {
+test('Journal CMS validation, slug uniqueness, and UTF-8 share link round-trip work accurately', () => {
+  const bad = validateJournalFormInput({
+    title: 'Hi',
+    topic: 'unknown',
+    publishedLabel: '',
+    summary: 'Short',
+    content: 'Too short',
+    externalUrl: 'javascript:alert(1)',
+  });
+  assert.equal(bad.isValid, false);
+  assert.ok(bad.errors.title);
+  assert.ok(bad.errors.topic);
+  assert.ok(bad.errors.publishedLabel);
+  assert.ok(bad.errors.summary);
+  assert.ok(bad.errors.content);
+  assert.ok(bad.errors.externalUrl);
+
+  assert.deepEqual(parseParagraphs('One\r\n\r\nTwo\n\nThree'), [
+    'One',
+    'Two',
+    'Three',
+  ]);
+
+  const first = buildJournalRecord(
+    {
+      title: 'Building with Gemma & Python — Zaria Notes',
+      topic: 'ai',
+      publishedLabel: 'Dec 2026',
+      summary: 'Notes from exploring AI & ML workflows with students in Zaria.',
+      content: 'Paragraph one with punctuation: — “clarity” & empathy!\n\nParagraph two about cloud & AI.',
+      externalUrl: 'https://dev.to/bukarr/gemma-notes',
+      externalLabel: 'Read on DEV',
+    },
+    []
+  );
+  const duplicate = buildJournalRecord(
+    {
+      title: 'Building with Gemma & Python — Zaria Notes',
+      topic: 'ai',
+      publishedLabel: 'Dec 2026',
+      summary: 'Follow-up post sharing updated results and examples.',
+      content: 'Detailed follow-up paragraph explaining lessons learned.',
+    },
+    [first]
+  );
+
+  assert.equal(duplicate.slug, `${first.slug}-2`);
+
+  const updated = buildUpdatedJournalRecord(
+    first,
+    {
+      title: 'Building with Gemma & Python — Zaria Notes',
+      topic: 'cloud',
+      publishedLabel: 'Dec 2026',
+      summary: 'Updated summary covering cloud deployment alongside AI & ML.',
+      content: 'Updated paragraph one.\n\nUpdated paragraph two.',
+    },
+    [first, duplicate]
+  );
+  assert.equal(updated.slug, first.slug);
+  assert.equal(updated.topic, 'cloud');
+  assert.equal(updated.topicLabel, 'Cloud Engineering');
+
+  const shareUrl = buildJournalShareUrl(first, 'https://example.com');
+  const parsed = new URL(shareUrl);
+  assert.equal(extractJournalSlugFromPath(parsed.pathname), first.slug);
+
+  const decoded = decodeJournalFromHash(parsed.hash);
+  assert.ok(decoded);
+  assert.equal(decoded?.title, first.title);
+  assert.equal(decoded?.topic, 'ai');
+  assert.deepEqual(decoded?.paragraphs, first.paragraphs);
+  assert.equal(decoded?.externalUrl, first.externalUrl);
+
+  assert.equal(decodeJournalFromHash('#post=not-valid-base64!!!'), null);
+  assert.equal(decodeJournalFromHash('#other=123'), null);
+  assert.equal(extractJournalSlugFromPath('/admin'), null);
+});
+
+test('Profile facts match verified background, stack, roles, and growing interests', () => {
+  assert.deepEqual(TECH_STACK, [
+    'HTML/CSS',
+    'JavaScript',
+    'TypeScript',
+    'React',
+    'Node',
+    'Python',
+  ]);
+  assert.equal(GRAPHIC_DESIGN_CATEGORIES.includes('Brand Identity' as never), false);
+
+  assert.equal(ABOUT_JOURNEY.education.length, 1);
+  assert.ok(ABOUT_JOURNEY.education[0].credential.includes('NCE'));
+  assert.equal(ABOUT_JOURNEY.education[0].period, 'Completed');
+  assert.equal(
+    ABOUT_JOURNEY.affiliations.some((item) => /plogging/i.test(item)),
+    false
+  );
+  assert.ok(ABOUT_JOURNEY.affiliations.includes('Logos Circle Zaria'));
+
+  assert.equal(
+    GROWING_INTERESTS.some((item) => /web3/i.test(item.title)),
+    false
+  );
+  assert.deepEqual(
+    GROWING_INTERESTS.map((item) => item.title),
+    ['AI & Machine Learning', 'Cloud Engineering']
+  );
+
   assert.equal(EXPERIENCE_TIMELINE[0].id, 'ibrahim-bello-teacher');
   assert.equal(EXPERIENCE_TIMELINE[0].period, 'Dec 2026 – Present');
   assert.equal(EXPERIENCE_TIMELINE[1].id, 'ibrahim-bello-tp');
-  assert.ok(ABOUT_JOURNEY.affiliations.includes('Logos Circle Zaria'));
+
+  const nacos = EXPERIENCE_TIMELINE.find(
+    (entry) => entry.id === 'nacos-organizing-secretary'
+  );
+  assert.equal(nacos?.role, 'Organizing Secretary');
+  assert.ok(nacos?.location.includes('FUE Zaria'));
+
+  const alManhaj = EXPERIENCE_TIMELINE.find(
+    (entry) => entry.id === 'al-manhaj-instructor'
+  );
+  assert.equal(alManhaj?.period, '2022 – 2026');
+  assert.equal(alManhaj?.role, 'Basic STEM Teacher');
+  assert.ok(alManhaj?.description.toLowerCase().includes('primary students'));
+  assert.ok(alManhaj?.description.includes('Basic STEM'));
+
+  const advocacy = EXPERIENCE_TIMELINE.find(
+    (entry) => entry.id === 'community-advocacy'
+  );
+  assert.equal(advocacy?.period, '2025 – Present');
+
+  const classRep = EXPERIENCE_TIMELINE.find(
+    (entry) => entry.id === 'fue-class-rep'
+  );
+  assert.equal(classRep?.period, '2022 – 2026');
+  assert.ok(classRep?.role.includes('Computer Science / Integrated Science'));
+
+  const dp = buildDisplayPictureRecord({
+    imageDataUrl: SAMPLE_DATA_URL,
+    caption: 'Abubakar Sadiq Tajudeen · Zaria',
+  });
+  assert.equal(dp.id, 'hero-display-picture');
+  assert.equal(dp.caption, 'Abubakar Sadiq Tajudeen · Zaria');
+  assert.ok(dp.imageAlt.includes('Abubakar Sadiq Tajudeen'));
+  const dpUpdated = buildDisplayPictureRecord({ caption: 'Updated caption' }, dp);
+  assert.equal(dpUpdated.imageUrl, SAMPLE_DATA_URL);
+  assert.equal(dpUpdated.caption, 'Updated caption');
+  assert.throws(() => buildDisplayPictureRecord({ imageDataUrl: 'invalid' }));
 });
 
 test('generateBukarrCvPdfBytes generates valid PDF 1.4 both empty and with dynamic CMS records', () => {
@@ -395,7 +607,7 @@ test('generateBukarrCvPdfBytes generates valid PDF 1.4 both empty and with dynam
     issueDate: 'Nov 2025',
     kind: 'Professional Certification',
     detail: 'Cloud fundamentals certification.',
-    imageUrl: '/api/cms/assets/c1.webp',
+    imageUrl: SAMPLE_DATA_URL,
     imageAlt: 'Huawei HCIA',
     format: 'WebP',
     createdAt: '2026-12-12T00:00:00.000Z',

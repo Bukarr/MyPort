@@ -5,6 +5,7 @@ import {
   EXPERIENCE_TIMELINE,
   GROWING_INTERESTS,
   PROFILE,
+  TECH_STACK,
   type CertificateItem,
   type TechProjectItem,
 } from '../data/portfolioData';
@@ -148,6 +149,11 @@ function buildCvLines(dynamicData: CvDynamicData = {}): PdfTextLine[] {
   // Profile Summary
   pushSectionHeading('Profile');
   pushWrapped(PROFILE.heroDescription, { size: 9.2, gapAfter: 3 });
+  pushWrapped(`Tech Stack: ${TECH_STACK.join(', ')}`, {
+    font: 'F2',
+    size: 8.8,
+    gapAfter: 2,
+  });
   pushWrapped(
     `Growing Interests (Active Learning): ${GROWING_INTERESTS.map((g) => g.title).join(', ')}`,
     { font: 'F1', size: 8.8, gapAfter: 2 }

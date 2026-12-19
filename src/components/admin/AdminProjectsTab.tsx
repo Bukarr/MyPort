@@ -755,7 +755,7 @@ export function AdminProjectsTab({
                 type="text"
                 value={technologiesRaw}
                 onChange={(e) => setTechnologiesRaw(e.target.value)}
-                placeholder="Next.js, TypeScript, Tailwind CSS, Supabase"
+                placeholder="HTML/CSS, JavaScript, TypeScript, React, Node, Python"
                 className="mt-2 w-full rounded-lg border border-hairline bg-canvas px-4 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
               />
             </div>

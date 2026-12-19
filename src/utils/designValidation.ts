@@ -7,7 +7,7 @@ export const ALLOWED_IMAGE_MIME_TYPES = [
 ] as const;
 
 export const MAX_RAW_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB raw input ceiling
-export const MAX_OPTIMIZED_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB server upload ceiling
+export const MAX_OPTIMIZED_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB optimized browser storage ceiling
 export const MAX_IMAGE_EDGE_PX = 1600;
 
 export interface DesignFileMeta {

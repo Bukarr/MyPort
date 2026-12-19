@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 export type DiagramVariant =
   | 'systems-blueprint'
@@ -11,6 +11,7 @@ interface EditorialMediaFrameProps {
   diagramVariant?: DiagramVariant;
   forceDiagram?: boolean;
   priority?: boolean;
+  objectPosition?: 'center' | 'top';
   width?: number;
   height?: number;
   title: string;
@@ -158,6 +159,7 @@ export function EditorialMediaFrame({
   diagramVariant = 'systems-blueprint',
   forceDiagram = false,
   priority = false,
+  objectPosition = 'center',
   width = 1200,
   height = 900,
   title,
@@ -165,6 +167,11 @@ export function EditorialMediaFrame({
 }: EditorialMediaFrameProps) {
   const [hasError, setHasError] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
+
+  useEffect(() => {
+    setHasError(false);
+    setIsLoaded(false);
+  }, [imageUrl]);
 
   if (forceDiagram || !imageUrl || hasError) {
     return (
@@ -187,7 +194,9 @@ export function EditorialMediaFrame({
         referrerPolicy="no-referrer"
         onLoad={() => setIsLoaded(true)}
         onError={() => setHasError(true)}
-        className={`h-full w-full object-cover transition-all duration-300 ease-out group-hover:scale-[1.025] ${
+        className={`h-full w-full object-cover ${
+          objectPosition === 'top' ? 'object-top' : 'object-center'
+        } transition-all duration-300 ease-out group-hover:scale-[1.025] ${
           isLoaded ? 'opacity-100' : 'opacity-0'
         }`}
       />

@@ -9,14 +9,30 @@ import { ExperienceSection } from './components/ExperienceSection';
 import { Footer } from './components/Footer';
 import { GraphicDesignSection } from './components/GraphicDesignSection';
 import { HeroSection } from './components/HeroSection';
+import { JournalArticlePage } from './components/JournalArticlePage';
 import { JournalSection } from './components/JournalSection';
 import { Navbar } from './components/Navbar';
 import { SelectedProjectsSection } from './components/SelectedProjectsSection';
-import type { CertificateItem, TechProjectItem } from './data/portfolioData';
+import type {
+  CertificateItem,
+  DisplayPictureItem,
+  JournalEntry,
+  TechProjectItem,
+} from './data/portfolioData';
 import { usePortfolioMotion } from './hooks/usePortfolioMotion';
-import { fetchCertificates, fetchProjects } from './utils/cmsStorage';
+import {
+  fetchCertificates,
+  fetchDisplayPicture,
+  fetchJournalEntries,
+  fetchProjects,
+} from './utils/cmsStorage';
+import {
+  buildJournalShareUrl,
+  decodeJournalFromHash,
+  extractJournalSlugFromPath,
+} from './utils/cmsValidation';
 import { downloadBukarrCv } from './utils/cvPdf';
-import { getProjectBySlug } from './utils/portfolio';
+import { getJournalEntryBySlug, getProjectBySlug } from './utils/portfolio';
 import {
   applyThemeToDocument,
   getNextTheme,
@@ -43,6 +59,9 @@ export default function App() {
   const [pathname, setPathname] = useState<string>(() =>
     typeof window !== 'undefined' ? window.location.pathname : '/'
   );
+  const [locationHash, setLocationHash] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.hash : ''
+  );
   const [selectedProjectSlug, setSelectedProjectSlug] = useState<string | null>(
     null
   );
@@ -59,6 +78,13 @@ export default function App() {
   const [isLoadingCerts, setIsLoadingCerts] = useState(true);
   const [certsError, setCertsError] = useState<string | null>(null);
 
+  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
+  const [isLoadingJournal, setIsLoadingJournal] = useState(true);
+  const [journalError, setJournalError] = useState<string | null>(null);
+
+  const [displayPicture, setDisplayPicture] =
+    useState<DisplayPictureItem | null>(null);
+
   const [theme, setTheme] = useState<ThemeMode>(() => {
     if (typeof window === 'undefined') {
       return 'dark';
@@ -72,13 +98,20 @@ export default function App() {
   const nameInputRef = useRef<HTMLInputElement | null>(null);
 
   const isAdminRoute = isAdminPath(pathname);
+  const journalArticleSlug = extractJournalSlugFromPath(pathname);
+  const isJournalArticleRoute = Boolean(journalArticleSlug);
 
   useEffect(() => {
-    const handlePopState = () => {
+    const handleLocationChange = () => {
       setPathname(window.location.pathname);
+      setLocationHash(window.location.hash);
     };
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    window.addEventListener('popstate', handleLocationChange);
+    window.addEventListener('hashchange', handleLocationChange);
+    return () => {
+      window.removeEventListener('popstate', handleLocationChange);
+      window.removeEventListener('hashchange', handleLocationChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -120,12 +153,44 @@ export default function App() {
     }
   }, []);
 
+  const loadJournalEntries = useCallback(async () => {
+    setIsLoadingJournal(true);
+    setJournalError(null);
+    try {
+      const loaded = await fetchJournalEntries();
+      setJournalEntries(loaded);
+    } catch (err) {
+      setJournalError(
+        err instanceof Error ? err.message : 'Unable to load journal articles.'
+      );
+    } finally {
+      setIsLoadingJournal(false);
+    }
+  }, []);
+
+  const loadDisplayPicture = useCallback(async () => {
+    try {
+      const loaded = await fetchDisplayPicture();
+      setDisplayPicture(loaded);
+    } catch {
+      setDisplayPicture(null);
+    }
+  }, []);
+
   useEffect(() => {
     if (!isAdminRoute) {
       void loadProjects();
       void loadCertificates();
+      void loadJournalEntries();
+      void loadDisplayPicture();
     }
-  }, [isAdminRoute, loadProjects, loadCertificates]);
+  }, [
+    isAdminRoute,
+    loadProjects,
+    loadCertificates,
+    loadJournalEntries,
+    loadDisplayPicture,
+  ]);
 
   const handleToggleTheme = () => {
     setTheme((prev) => getNextTheme(prev));
@@ -135,6 +200,19 @@ export default function App() {
     if (typeof window !== 'undefined') {
       window.history.pushState({}, '', '/');
       setPathname('/');
+      setLocationHash('');
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  };
+
+  const handleOpenJournalArticle = (entry: JournalEntry) => {
+    if (typeof window !== 'undefined') {
+      const shareUrl = buildJournalShareUrl(entry);
+      const parsed = new URL(shareUrl);
+      const relativeTarget = `${parsed.pathname}${parsed.hash}`;
+      window.history.pushState({}, '', relativeTarget);
+      setPathname(parsed.pathname);
+      setLocationHash(parsed.hash);
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
   };
@@ -148,7 +226,7 @@ export default function App() {
     isJournalOpen;
 
   const { scrollToTarget } = usePortfolioMotion({
-    isOverlayOpen: isAnyOverlayOpen || isAdminRoute,
+    isOverlayOpen: isAnyOverlayOpen || isAdminRoute || isJournalArticleRoute,
   });
 
   useEffect(() => {
@@ -230,10 +308,32 @@ export default function App() {
           theme={theme}
           onToggleTheme={handleToggleTheme}
           onReturnHome={handleReturnHome}
+          onOpenJournalArticle={handleOpenJournalArticle}
           onPublicPortfolioRefresh={() => {
             void loadProjects();
             void loadCertificates();
+            void loadJournalEntries();
+            void loadDisplayPicture();
           }}
+        />
+      </MotionConfig>
+    );
+  }
+
+  if (isJournalArticleRoute) {
+    const sharedFromHash = decodeJournalFromHash(locationHash);
+    const localMatch = getJournalEntryBySlug(journalEntries, journalArticleSlug);
+    const resolvedEntry = sharedFromHash ?? localMatch;
+    const isArticleLoading = !resolvedEntry && isLoadingJournal;
+
+    return (
+      <MotionConfig reducedMotion="user">
+        <JournalArticlePage
+          entry={resolvedEntry}
+          isLoading={isArticleLoading}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          onReturnHome={handleReturnHome}
         />
       </MotionConfig>
     );
@@ -259,6 +359,7 @@ export default function App() {
 
         <main id="main-content">
           <HeroSection
+            displayPicture={displayPicture}
             onNavigateSection={handleNavigateSection}
             onContactClick={handleContactClick}
             onDownloadCv={handleDownloadCv}
@@ -286,7 +387,14 @@ export default function App() {
             onLightboxChange={setIsCertLightboxOpen}
           />
 
-          <JournalSection onReaderChange={setIsJournalOpen} />
+          <JournalSection
+            entries={journalEntries}
+            isLoading={isLoadingJournal}
+            error={journalError}
+            onRetry={() => void loadJournalEntries()}
+            onReaderChange={setIsJournalOpen}
+            onOpenStandalone={handleOpenJournalArticle}
+          />
 
           <ContactSection nameInputRef={nameInputRef} />
         </main>

@@ -4,6 +4,7 @@ import {
   CORE_ROLES,
   GROWING_INTERESTS,
   PROFILE,
+  TECH_STACK,
 } from '../data/portfolioData';
 import { downloadBukarrCv } from '../utils/cvPdf';
 
@@ -65,6 +66,14 @@ export function AboutSection({ onDownloadCv }: AboutSectionProps) {
                     Core Disciplines
                   </dt>
                   <dd className="mt-1 text-ink-secondary">{coreDisciplines}</dd>
+                </div>
+                <div className="py-3">
+                  <dt className="font-mono text-xs text-ink-muted">
+                    Tech Stack
+                  </dt>
+                  <dd className="mt-1 font-mono text-xs text-ink">
+                    {TECH_STACK.join(' · ')}
+                  </dd>
                 </div>
                 <div className="py-3">
                   <dt className="font-mono text-xs text-ink-muted">
@@ -137,7 +146,7 @@ export function AboutSection({ onDownloadCv }: AboutSectionProps) {
 
           <div
             data-reveal-group
-            className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-3"
+            className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2"
           >
             {GROWING_INTERESTS.map((interest) => (
               <article

@@ -558,8 +558,8 @@ export function AdminDesignsTab({
             No graphic design pieces uploaded yet
           </h3>
           <p className="mt-2 max-w-md text-xs leading-relaxed text-ink-secondary">
-            Upload your event flyers, educational posters, and identity work to
-            populate the public showcase carousel.
+            Upload your event flyers, educational posters, and editorial layouts
+            to populate the public showcase carousel.
           </p>
           <button
             type="button"

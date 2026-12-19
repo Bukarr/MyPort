@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   Award,
+  BookOpen,
   CheckCircle2,
   Code2,
   Image as ImageIcon,
@@ -8,18 +9,23 @@ import {
   LogOut,
   Moon,
   Sun,
+  UserRound,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type {
   CertificateItem,
+  DisplayPictureItem,
   GraphicDesignPiece,
+  JournalEntry,
   TechProjectItem,
 } from '../data/portfolioData';
 import {
   fetchAdminSession,
   fetchCertificates,
   fetchDesigns,
+  fetchDisplayPicture,
+  fetchJournalEntries,
   fetchProjects,
   logoutAdmin,
   type AdminSessionState,
@@ -28,14 +34,22 @@ import type { ThemeMode } from '../utils/theme';
 import { AdminAuthGate } from './admin/AdminAuthGate';
 import { AdminCertificatesTab } from './admin/AdminCertificatesTab';
 import { AdminDesignsTab } from './admin/AdminDesignsTab';
+import { AdminDisplayPictureTab } from './admin/AdminDisplayPictureTab';
+import { AdminJournalTab } from './admin/AdminJournalTab';
 import { AdminProjectsTab } from './admin/AdminProjectsTab';
 
-type AdminTab = 'designs' | 'certificates' | 'projects';
+type AdminTab =
+  | 'designs'
+  | 'certificates'
+  | 'projects'
+  | 'journal'
+  | 'display-picture';
 
 interface AdminDashboardProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
   onReturnHome: () => void;
+  onOpenJournalArticle?: (entry: JournalEntry) => void;
   onPublicPortfolioRefresh?: () => void;
 }
 
@@ -43,6 +57,7 @@ export function AdminDashboard({
   theme,
   onToggleTheme,
   onReturnHome,
+  onOpenJournalArticle,
   onPublicPortfolioRefresh,
 }: AdminDashboardProps) {
   const [session, setSession] = useState<AdminSessionState | null>(null);
@@ -52,6 +67,9 @@ export function AdminDashboard({
   const [designs, setDesigns] = useState<GraphicDesignPiece[]>([]);
   const [certificates, setCertificates] = useState<CertificateItem[]>([]);
   const [projects, setProjects] = useState<TechProjectItem[]>([]);
+  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
+  const [displayPicture, setDisplayPicture] =
+    useState<DisplayPictureItem | null>(null);
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [notice, setNotice] = useState<{
     type: 'success' | 'error';
@@ -73,14 +91,24 @@ export function AdminDashboard({
   const loadAllCmsData = useCallback(async () => {
     setIsLoadingData(true);
     try {
-      const [loadedDesigns, loadedCerts, loadedProjects] = await Promise.all([
+      const [
+        loadedDesigns,
+        loadedCerts,
+        loadedProjects,
+        loadedJournal,
+        loadedDisplayPicture,
+      ] = await Promise.all([
         fetchDesigns(),
         fetchCertificates(),
         fetchProjects(),
+        fetchJournalEntries(),
+        fetchDisplayPicture(),
       ]);
       setDesigns(loadedDesigns);
       setCertificates(loadedCerts);
       setProjects(loadedProjects);
+      setJournalEntries(loadedJournal);
+      setDisplayPicture(loadedDisplayPicture);
     } catch (err) {
       setNotice({
         type: 'error',
@@ -184,8 +212,8 @@ export function AdminDashboard({
             <img
               src={
                 isLight
-                  ? '/assets/brand/bukarr-logo-light.png'
-                  : '/assets/brand/bukarr-logo-dark.png'
+                  ? '/assets/brand/bukarr-logo-light.png?v=2'
+                  : '/assets/brand/bukarr-logo-dark.png?v=2'
               }
               alt="BUKARR"
               width={32}
@@ -243,14 +271,14 @@ export function AdminDashboard({
       </header>
 
       <main className="mx-auto max-w-[1200px] px-6 py-8 md:px-10 md:py-10">
-        <div className="flex flex-col justify-between gap-4 border-b border-hairline pb-6 md:flex-row md:items-end">
+        <div className="flex flex-col gap-5 border-b border-hairline pb-6">
           <div>
             <h1 className="font-display text-2xl font-semibold tracking-[-0.02em] text-ink md:text-3xl">
               Portfolio Content Manager
             </h1>
             <p className="mt-1.5 text-sm text-ink-secondary">
-              Manage Graphics Design works, Certificates, and Tech Projects
-              from one private workspace.
+              Manage your Display Picture, Graphics Design works, Certificates,
+              Tech Projects, and Journal articles from one private workspace.
             </p>
           </div>
 
@@ -305,6 +333,41 @@ export function AdminDashboard({
             >
               <Code2 className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
               <span>Tech Projects ({projects.length})</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              data-testid="admin-tab-journal"
+              aria-selected={activeTab === 'journal'}
+              onClick={() => setActiveTab('journal')}
+              className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                activeTab === 'journal'
+                  ? 'border-accent bg-elevated text-ink'
+                  : 'border-hairline bg-surface text-ink-secondary hover:border-ink-muted hover:text-ink'
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+              <span>Journal ({journalEntries.length})</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              data-testid="admin-tab-display-picture"
+              aria-selected={activeTab === 'display-picture'}
+              onClick={() => setActiveTab('display-picture')}
+              className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                activeTab === 'display-picture'
+                  ? 'border-accent bg-elevated text-ink'
+                  : 'border-hairline bg-surface text-ink-secondary hover:border-ink-muted hover:text-ink'
+              }`}
+            >
+              <UserRound
+                className="h-3.5 w-3.5 text-accent"
+                aria-hidden="true"
+              />
+              <span>Display Picture</span>
             </button>
           </div>
         </div>
@@ -370,6 +433,21 @@ export function AdminDashboard({
                 <AdminProjectsTab
                   items={projects}
                   onItemsChange={setProjects}
+                  onNotify={handleNotify}
+                />
+              )}
+              {activeTab === 'journal' && (
+                <AdminJournalTab
+                  items={journalEntries}
+                  onItemsChange={setJournalEntries}
+                  onNotify={handleNotify}
+                  onOpenArticle={onOpenJournalArticle}
+                />
+              )}
+              {activeTab === 'display-picture' && (
+                <AdminDisplayPictureTab
+                  current={displayPicture}
+                  onChange={setDisplayPicture}
                   onNotify={handleNotify}
                 />
               )}

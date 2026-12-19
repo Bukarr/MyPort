@@ -369,8 +369,8 @@ export function GraphicDesignSection({
               Flyers, posters, and disciplined visual systems.
             </h2>
             <p className="mt-3 text-sm font-normal leading-[1.68] text-ink-secondary">
-              Curated gallery spanning event flyers, educational posters, brand
-              systems, and editorial layouts. Select any artwork for enlarged
+              Curated gallery spanning event flyers, educational posters, social
+              graphics, and editorial layouts. Select any artwork for enlarged
               inspection.
             </p>
           </div>
@@ -480,7 +480,7 @@ export function GraphicDesignSection({
               No graphic design pieces published yet.
             </h3>
             <p className="mt-2 max-w-md text-sm font-normal leading-[1.68] text-ink-secondary">
-              Selected flyers, identity systems, and editorial posters will
+              Selected flyers, educational posters, and editorial layouts will
               appear in this showcase carousel as new editions are released.
             </p>
           </div>

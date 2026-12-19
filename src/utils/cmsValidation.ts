@@ -1,8 +1,37 @@
 import type {
   CertificateItem,
+  JournalEntry,
+  JournalTopic,
   TechProjectImage,
   TechProjectItem,
 } from '../data/portfolioData';
+
+const VALID_JOURNAL_TOPICS: ReadonlySet<Exclude<JournalTopic, 'all'>> = new Set([
+  'education',
+  'software',
+  'ai',
+  'cloud',
+]);
+
+export interface JournalFormValidationInput {
+  title: string;
+  topic: string;
+  publishedLabel: string;
+  summary: string;
+  content: string;
+  externalUrl?: string;
+  externalLabel?: string;
+}
+
+export interface JournalFormErrors {
+  title?: string;
+  topic?: string;
+  publishedLabel?: string;
+  summary?: string;
+  content?: string;
+  externalUrl?: string;
+  externalLabel?: string;
+}
 
 export interface CertificateFormValidationInput {
   title: string;
@@ -53,6 +82,235 @@ export function isValidOptionalHttpUrl(value?: string): boolean {
     return parsed.protocol === 'http:' || parsed.protocol === 'https:';
   } catch {
     return false;
+  }
+}
+
+export function parseParagraphs(raw: string): string[] {
+  const normalized = raw.replace(/\r\n?/g, '\n').trim();
+  if (!normalized) return [];
+  const blocks = normalized
+    .split(/\n{2,}/)
+    .map((block) => block.trim())
+    .filter(Boolean);
+  if (blocks.length > 1) {
+    return blocks.slice(0, 60);
+  }
+  return normalized
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(0, 60);
+}
+
+export function validateJournalFormInput(
+  input: JournalFormValidationInput
+): { isValid: boolean; errors: JournalFormErrors } {
+  const errors: JournalFormErrors = {};
+
+  const title = input.title.trim();
+  if (title.length < 3) {
+    errors.title = 'Enter an article title (at least 3 characters).';
+  } else if (title.length > 160) {
+    errors.title = 'Article title must be 160 characters or fewer.';
+  }
+
+  if (
+    !VALID_JOURNAL_TOPICS.has(
+      input.topic.trim() as Exclude<JournalTopic, 'all'>
+    )
+  ) {
+    errors.topic = 'Select a valid journal topic.';
+  }
+
+  const publishedLabel = input.publishedLabel.trim();
+  if (publishedLabel.length < 2) {
+    errors.publishedLabel = 'Enter a publish date or label (e.g. Dec 2026).';
+  } else if (publishedLabel.length > 48) {
+    errors.publishedLabel = 'Publish label must be 48 characters or fewer.';
+  }
+
+  const summary = input.summary.trim();
+  if (summary.length < 10) {
+    errors.summary = 'Enter a short excerpt (at least 10 characters).';
+  } else if (summary.length > 400) {
+    errors.summary = 'Excerpt must be 400 characters or fewer.';
+  }
+
+  const paragraphs = parseParagraphs(input.content);
+  if (paragraphs.length === 0 || input.content.trim().length < 20) {
+    errors.content = 'Write at least 20 characters for the article body.';
+  }
+
+  if (!isValidOptionalHttpUrl(input.externalUrl)) {
+    errors.externalUrl =
+      'Enter a valid external URL starting with https:// or http:// (or leave blank).';
+  }
+
+  if ((input.externalLabel ?? '').trim().length > 80) {
+    errors.externalLabel = 'External link label must be 80 characters or fewer.';
+  }
+
+  return {
+    isValid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlToBytes(input: string): Uint8Array | null {
+  const cleaned = input.trim();
+  if (!cleaned || !/^[A-Za-z0-9\-_]+$/.test(cleaned)) {
+    return null;
+  }
+  const paddedLength = cleaned.length + ((4 - (cleaned.length % 4)) % 4);
+  const base64 = cleaned
+    .replace(/-/g, '+')
+    .replace(/_/g, '/')
+    .padEnd(paddedLength, '=');
+  try {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+export function encodeJournalSharePayload(entry: JournalEntry): string {
+  const minimal = {
+    v: 1,
+    slug: entry.slug,
+    topic: entry.topic,
+    topicLabel: entry.topicLabel,
+    publishedLabel: entry.publishedLabel,
+    title: entry.title,
+    summary: entry.summary,
+    paragraphs: entry.paragraphs,
+    ...(entry.externalUrl ? { externalUrl: entry.externalUrl } : {}),
+    ...(entry.externalLabel ? { externalLabel: entry.externalLabel } : {}),
+    createdAt: entry.createdAt,
+    updatedAt: entry.updatedAt,
+  };
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(minimal));
+  return bytesToBase64Url(jsonBytes);
+}
+
+export function decodeJournalSharePayload(
+  encoded: string
+): JournalEntry | null {
+  const bytes = base64UrlToBytes(encoded);
+  if (!bytes) return null;
+  try {
+    const raw = JSON.parse(new TextDecoder().decode(bytes)) as Record<
+      string,
+      unknown
+    >;
+    if (!raw || typeof raw !== 'object') return null;
+
+    const slug = typeof raw.slug === 'string' ? raw.slug.trim() : '';
+    const title = typeof raw.title === 'string' ? raw.title.trim() : '';
+    const topic = typeof raw.topic === 'string' ? raw.topic.trim() : '';
+    const topicLabel =
+      typeof raw.topicLabel === 'string' ? raw.topicLabel.trim() : '';
+    const publishedLabel =
+      typeof raw.publishedLabel === 'string' ? raw.publishedLabel.trim() : '';
+    const summary = typeof raw.summary === 'string' ? raw.summary.trim() : '';
+    const paragraphs = Array.isArray(raw.paragraphs)
+      ? raw.paragraphs
+          .filter((p): p is string => typeof p === 'string')
+          .map((p) => p.trim())
+          .filter(Boolean)
+          .slice(0, 60)
+      : [];
+
+    if (
+      !slug ||
+      !title ||
+      !topicLabel ||
+      !publishedLabel ||
+      !summary ||
+      paragraphs.length === 0 ||
+      !VALID_JOURNAL_TOPICS.has(topic as Exclude<JournalTopic, 'all'>)
+    ) {
+      return null;
+    }
+
+    const externalUrlRaw =
+      typeof raw.externalUrl === 'string' ? raw.externalUrl.trim() : '';
+    const externalUrl =
+      externalUrlRaw && isValidOptionalHttpUrl(externalUrlRaw)
+        ? externalUrlRaw
+        : undefined;
+    const externalLabel =
+      typeof raw.externalLabel === 'string' && raw.externalLabel.trim()
+        ? raw.externalLabel.trim().slice(0, 80)
+        : undefined;
+    const createdAt =
+      typeof raw.createdAt === 'string' && raw.createdAt.trim()
+        ? raw.createdAt.trim()
+        : new Date().toISOString();
+    const updatedAt =
+      typeof raw.updatedAt === 'string' && raw.updatedAt.trim()
+        ? raw.updatedAt.trim()
+        : createdAt;
+
+    return {
+      id: `shared-${slug}`,
+      slug: slug.slice(0, 80),
+      topic: topic as Exclude<JournalTopic, 'all'>,
+      topicLabel: topicLabel.slice(0, 60),
+      publishedLabel: publishedLabel.slice(0, 48),
+      title: title.slice(0, 160),
+      summary: summary.slice(0, 400),
+      paragraphs,
+      externalUrl,
+      externalLabel,
+      createdAt,
+      updatedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function decodeJournalFromHash(hash: string): JournalEntry | null {
+  const clean = hash.replace(/^#/, '');
+  if (!clean) return null;
+  const params = new URLSearchParams(clean);
+  const encoded = params.get('post');
+  if (!encoded) return null;
+  return decodeJournalSharePayload(encoded);
+}
+
+export function buildJournalShareUrl(
+  entry: JournalEntry,
+  origin?: string
+): string {
+  const baseOrigin =
+    origin ??
+    (typeof window !== 'undefined' ? window.location.origin : '');
+  const encoded = encodeJournalSharePayload(entry);
+  return `${baseOrigin}/journal/${encodeURIComponent(entry.slug)}#post=${encoded}`;
+}
+
+export function extractJournalSlugFromPath(pathname: string): string | null {
+  const match = /^\/journal\/([^/?#]+)\/?$/.exec(pathname);
+  if (!match?.[1]) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
   }
 }
 
@@ -263,4 +521,4 @@ export function validateAdminPasswordStrength(password: string): string | null {
   return null;
 }
 
-export type { CertificateItem, TechProjectItem };
+export type { CertificateItem, JournalEntry, TechProjectItem };

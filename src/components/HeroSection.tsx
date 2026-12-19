@@ -4,17 +4,20 @@ import {
   CORE_ROLES,
   GROWING_INTERESTS,
   PROFILE,
+  type DisplayPictureItem,
 } from '../data/portfolioData';
 import { downloadBukarrCv } from '../utils/cvPdf';
 import { EditorialMediaFrame } from './EditorialMediaFrame';
 
 interface HeroSectionProps {
+  displayPicture?: DisplayPictureItem | null;
   onNavigateSection: (sectionId: string) => void;
   onContactClick: () => void;
   onDownloadCv?: () => void;
 }
 
 export function HeroSection({
+  displayPicture,
   onNavigateSection,
   onContactClick,
   onDownloadCv,
@@ -22,6 +25,10 @@ export function HeroSection({
   const interestsSummary = GROWING_INTERESTS.map((item) => item.title).join(
     ' · '
   );
+  const heroImageUrl = displayPicture?.imageUrl || PROFILE_MEDIA.heroStudio.src;
+  const heroImageAlt = displayPicture?.imageAlt || PROFILE.heroVisual.imageAlt;
+  const heroCaption = displayPicture?.caption || PROFILE.heroVisual.caption;
+  const isCustomPortrait = Boolean(displayPicture?.imageUrl);
 
   return (
     <section
@@ -119,18 +126,20 @@ export function HeroSection({
               <div className="relative min-h-[260px] flex-1 overflow-hidden lg:min-h-[340px]">
                 <div data-hero-parallax className="h-[108%] w-full -translate-y-[4%]">
                   <EditorialMediaFrame
-                    imageUrl={PROFILE_MEDIA.heroStudio.src}
-                    imageAlt={PROFILE.heroVisual.imageAlt}
+                    key={isCustomPortrait ? displayPicture?.updatedAt : 'default-hero'}
+                    imageUrl={heroImageUrl}
+                    imageAlt={heroImageAlt}
+                    objectPosition={isCustomPortrait ? 'top' : 'center'}
                     priority
-                    width={1200}
-                    height={900}
-                    title="BUKARR Editorial Studio"
+                    width={displayPicture?.width ?? 1200}
+                    height={displayPicture?.height ?? 900}
+                    title={isCustomPortrait ? PROFILE.name : 'BUKARR Editorial Studio'}
                     className="h-full w-full"
                   />
                 </div>
               </div>
               <figcaption className="flex items-center justify-between gap-4 border-t border-hairline px-4 py-3 font-mono text-xs text-ink-muted">
-                <span>{PROFILE.heroVisual.caption}</span>
+                <span>{heroCaption}</span>
                 <span className="tabular-nums text-ink-secondary">2026</span>
               </figcaption>
             </figure>
