@@ -2,9 +2,10 @@ import { ArrowDownRight, ArrowRight, Download } from 'lucide-react';
 import { PROFILE_MEDIA } from '../data/mediaAssets';
 import {
   CORE_ROLES,
-  GROWING_INTERESTS,
+  DEFAULT_PROFILE_CONTENT,
   PROFILE,
   type DisplayPictureItem,
+  type EditableProfileContent,
 } from '../data/portfolioData';
 import { downloadBukarrCv } from '../utils/cvPdf';
 import { EditorialMediaFrame } from './EditorialMediaFrame';
@@ -12,6 +13,7 @@ import { EditorialMediaFrame } from './EditorialMediaFrame';
 interface HeroSectionProps {
   displayPicture?: DisplayPictureItem | null;
   isDisplayPictureLoading?: boolean;
+  profileContent?: EditableProfileContent;
   onNavigateSection: (sectionId: string) => void;
   onContactClick: () => void;
   onDownloadCv?: () => void;
@@ -20,13 +22,14 @@ interface HeroSectionProps {
 export function HeroSection({
   displayPicture,
   isDisplayPictureLoading = false,
+  profileContent = DEFAULT_PROFILE_CONTENT,
   onNavigateSection,
   onContactClick,
   onDownloadCv,
 }: HeroSectionProps) {
-  const interestsSummary = GROWING_INTERESTS.map((item) => item.title).join(
-    ' · '
-  );
+  const interestsSummary = profileContent.growingInterests
+    .map((item) => item.title)
+    .join(' · ');
   const heroImageUrl = displayPicture?.imageUrl || PROFILE_MEDIA.heroStudio.src;
   const heroImageAlt = displayPicture?.imageAlt || PROFILE.heroVisual.imageAlt;
   const heroCaption = displayPicture?.caption || PROFILE.heroVisual.caption;
@@ -56,31 +59,50 @@ export function HeroSection({
                 <span aria-hidden="true" className="hidden text-hairline sm:inline">
                   ·
                 </span>
-                <span className="w-full sm:w-auto">{PROFILE.location}</span>
+                <span className="w-full sm:w-auto">
+                  {profileContent.location}
+                </span>
               </p>
+
+              {profileContent.availabilityEnabled &&
+                profileContent.availabilityText.trim() && (
+                  <p
+                    data-hero-animate
+                    data-testid="hero-availability"
+                    className="mt-3 flex items-center gap-2 font-mono text-xs text-accent"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="inline-block h-1.5 w-1.5 rounded-full bg-accent"
+                    />
+                    <span>{profileContent.availabilityText}</span>
+                  </p>
+                )}
 
               <h1
                 id="hero-heading"
                 data-hero-animate
                 className="mt-5 font-display text-[clamp(2.25rem,4.3vw,3.85rem)] font-semibold leading-[1.08] tracking-[-0.032em] text-ink"
               >
-                {PROFILE.headline}
+                {profileContent.headline}
               </h1>
 
               <p
                 data-hero-animate
                 className="mt-6 max-w-[58ch] text-[15px] font-normal leading-[1.7] text-ink-secondary sm:text-base"
               >
-                {PROFILE.heroDescription}
+                {profileContent.heroDescription}
               </p>
 
-              <p
-                data-hero-animate
-                className="mt-4 font-mono text-xs leading-relaxed text-ink-muted"
-              >
-                Growing interests:{' '}
-                <span className="text-ink-secondary">{interestsSummary}</span>
-              </p>
+              {interestsSummary && (
+                <p
+                  data-hero-animate
+                  className="mt-4 font-mono text-xs leading-relaxed text-ink-muted"
+                >
+                  Growing interests:{' '}
+                  <span className="text-ink-secondary">{interestsSummary}</span>
+                </p>
+              )}
             </div>
 
             <div

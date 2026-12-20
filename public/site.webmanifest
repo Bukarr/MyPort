@@ -1,0 +1,17 @@
+{
+  "name": "BUKARR — Abubakar Sadiq Tajudeen",
+  "short_name": "BUKARR",
+  "description": "Official portfolio of Abubakar Sadiq Tajudeen (BUKARR) — Full-Stack Developer, Graphic Designer & Technology Educator in Zaria, Kaduna State, Nigeria.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B111A",
+  "theme_color": "#0B111A",
+  "lang": "en-NG",
+  "icons": [
+    {
+      "src": "/assets/brand/bukarr-logo-dark.png?v=2",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

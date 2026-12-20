@@ -10,18 +10,21 @@ import {
   Moon,
   Settings,
   Sun,
+  UserCog,
   UserRound,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import type {
-  CertificateItem,
-  CustomCvItem,
-  DisplayPictureItem,
-  GraphicDesignPiece,
-  JournalEntry,
-  PortfolioBackupSnapshot,
-  TechProjectItem,
+import {
+  DEFAULT_PROFILE_CONTENT,
+  type CertificateItem,
+  type CustomCvItem,
+  type DisplayPictureItem,
+  type EditableProfileContent,
+  type GraphicDesignPiece,
+  type JournalEntry,
+  type PortfolioBackupSnapshot,
+  type TechProjectItem,
 } from '../data/portfolioData';
 import {
   fetchAdminSession,
@@ -30,6 +33,7 @@ import {
   fetchDesigns,
   fetchDisplayPicture,
   fetchJournalEntries,
+  fetchProfileContent,
   fetchProjects,
   logoutAdmin,
   type AdminSessionState,
@@ -40,10 +44,12 @@ import { AdminCertificatesTab } from './admin/AdminCertificatesTab';
 import { AdminDesignsTab } from './admin/AdminDesignsTab';
 import { AdminDisplayPictureTab } from './admin/AdminDisplayPictureTab';
 import { AdminJournalTab } from './admin/AdminJournalTab';
+import { AdminProfileTab } from './admin/AdminProfileTab';
 import { AdminProjectsTab } from './admin/AdminProjectsTab';
 import { AdminSettingsTab } from './admin/AdminSettingsTab';
 
 type AdminTab =
+  | 'profile'
   | 'designs'
   | 'certificates'
   | 'projects'
@@ -77,6 +83,9 @@ export function AdminDashboard({
   const [displayPicture, setDisplayPicture] =
     useState<DisplayPictureItem | null>(null);
   const [customCv, setCustomCv] = useState<CustomCvItem | null>(null);
+  const [profileContent, setProfileContent] = useState<EditableProfileContent>(
+    DEFAULT_PROFILE_CONTENT
+  );
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [notice, setNotice] = useState<{
     type: 'success' | 'error';
@@ -105,6 +114,7 @@ export function AdminDashboard({
         loadedJournal,
         loadedDisplayPicture,
         loadedCustomCv,
+        loadedProfileContent,
       ] = await Promise.all([
         fetchDesigns(),
         fetchCertificates(),
@@ -112,6 +122,7 @@ export function AdminDashboard({
         fetchJournalEntries(),
         fetchDisplayPicture(),
         fetchCustomCv(),
+        fetchProfileContent(),
       ]);
       setDesigns(loadedDesigns);
       setCertificates(loadedCerts);
@@ -119,6 +130,7 @@ export function AdminDashboard({
       setJournalEntries(loadedJournal);
       setDisplayPicture(loadedDisplayPicture);
       setCustomCv(loadedCustomCv);
+      setProfileContent(loadedProfileContent);
     } catch (err) {
       setNotice({
         type: 'error',
@@ -287,8 +299,9 @@ export function AdminDashboard({
               Portfolio Content Manager
             </h1>
             <p className="mt-1.5 text-sm text-ink-secondary">
-              Manage your Display Picture, Graphics Design works, Certificates,
-              Tech Projects, and Journal articles from one private workspace.
+              Manage your Profile &amp; Experience, Display Picture, Graphics
+              Design, Certificates, Tech Projects, and Journal from one private
+              workspace.
             </p>
           </div>
 
@@ -297,6 +310,22 @@ export function AdminDashboard({
             aria-label="Manage portfolio section"
             className="flex flex-wrap items-center gap-2"
           >
+            <button
+              type="button"
+              role="tab"
+              data-testid="admin-tab-profile"
+              aria-selected={activeTab === 'profile'}
+              onClick={() => setActiveTab('profile')}
+              className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                activeTab === 'profile'
+                  ? 'border-accent bg-elevated text-ink'
+                  : 'border-hairline bg-surface text-ink-secondary hover:border-ink-muted hover:text-ink'
+              }`}
+            >
+              <UserCog className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+              <span>Profile &amp; Bio</span>
+            </button>
+
             <button
               type="button"
               role="tab"
@@ -444,6 +473,13 @@ export function AdminDashboard({
             </div>
           ) : (
             <>
+              {activeTab === 'profile' && (
+                <AdminProfileTab
+                  current={profileContent}
+                  onChange={setProfileContent}
+                  onNotify={handleNotify}
+                />
+              )}
               {activeTab === 'designs' && (
                 <AdminDesignsTab
                   items={designs}
@@ -501,6 +537,11 @@ export function AdminDashboard({
                     setJournalEntries(snapshot.journal);
                     setDisplayPicture(snapshot.displayPicture);
                     setCustomCv(snapshot.customCv);
+                    if (snapshot.profileContent) {
+                      setProfileContent(snapshot.profileContent);
+                    } else {
+                      setProfileContent(DEFAULT_PROFILE_CONTENT);
+                    }
                     onPublicPortfolioRefresh?.();
                   }}
                   onNotify={handleNotify}

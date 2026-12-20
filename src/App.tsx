@@ -1,5 +1,5 @@
 import { MotionConfig } from 'motion/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AboutSection } from './components/AboutSection';
 import { AdminDashboard } from './components/AdminDashboard';
 import { CaseStudyModal } from './components/CaseStudyModal';
@@ -12,11 +12,13 @@ import { HeroSection } from './components/HeroSection';
 import { JournalArticlePage } from './components/JournalArticlePage';
 import { JournalSection } from './components/JournalSection';
 import { Navbar } from './components/Navbar';
+import { ScrollProgressBar } from './components/ScrollProgressBar';
 import { SelectedProjectsSection } from './components/SelectedProjectsSection';
 import type {
   CertificateItem,
   CustomCvItem,
   DisplayPictureItem,
+  EditableProfileContent,
   GraphicDesignPiece,
   JournalEntry,
   TechProjectItem,
@@ -28,18 +30,22 @@ import {
   fetchDesigns,
   fetchDisplayPicture,
   fetchJournalEntries,
+  fetchProfileContent,
   fetchProjects,
   hasCustomDisplayPictureHint,
   readCachedDisplayPicture,
+  readCachedProfileContent,
 } from './utils/cmsStorage';
 import {
   buildJournalShareUrl,
   decodeJournalFromHash,
   extractJournalSlugFromPath,
   extractShareParams,
+  filterPublishedItems,
 } from './utils/cmsValidation';
 import { downloadBukarrCv, downloadCustomCv } from './utils/cvPdf';
 import { getJournalEntryBySlug, getProjectBySlug } from './utils/portfolio';
+import { applyRouteSeoMeta, DEFAULT_SITE_TITLE } from './utils/seo';
 import {
   applyThemeToDocument,
   getNextTheme,
@@ -102,6 +108,9 @@ export default function App() {
     () => !readCachedDisplayPicture() && hasCustomDisplayPictureHint()
   );
   const [customCv, setCustomCv] = useState<CustomCvItem | null>(null);
+  const [profileContent, setProfileContent] = useState<EditableProfileContent>(
+    () => readCachedProfileContent()
+  );
   const handledShareSearchRef = useRef(false);
 
   const [theme, setTheme] = useState<ThemeMode>(() => {
@@ -224,6 +233,15 @@ export default function App() {
     }
   }, []);
 
+  const loadProfileContent = useCallback(async () => {
+    try {
+      const loaded = await fetchProfileContent();
+      setProfileContent(loaded);
+    } catch {
+      setProfileContent(readCachedProfileContent());
+    }
+  }, []);
+
   useEffect(() => {
     if (!isAdminRoute) {
       void loadProjects();
@@ -232,6 +250,7 @@ export default function App() {
       void loadJournalEntries();
       void loadDisplayPicture();
       void loadCustomCv();
+      void loadProfileContent();
     }
   }, [
     isAdminRoute,
@@ -241,7 +260,25 @@ export default function App() {
     loadJournalEntries,
     loadDisplayPicture,
     loadCustomCv,
+    loadProfileContent,
   ]);
+
+  const publicProjects = useMemo(
+    () => filterPublishedItems(projects),
+    [projects]
+  );
+  const publicDesigns = useMemo(
+    () => filterPublishedItems(designs),
+    [designs]
+  );
+  const publicCertificates = useMemo(
+    () => filterPublishedItems(certificates),
+    [certificates]
+  );
+  const publicJournalEntries = useMemo(
+    () => filterPublishedItems(journalEntries),
+    [journalEntries]
+  );
 
   // Open shared ?project=<slug> or ?design=<id> links automatically on load
   useEffect(() => {
@@ -256,13 +293,13 @@ export default function App() {
     }
 
     if (projectSlug && !isLoadingProjects) {
-      const matched = getProjectBySlug(projects, projectSlug);
+      const matched = getProjectBySlug(publicProjects, projectSlug);
       if (matched) {
         setSelectedProjectSlug(matched.slug);
       }
       handledShareSearchRef.current = true;
     } else if (designId && !isLoadingDesigns) {
-      if (designs.some((piece) => piece.id === designId)) {
+      if (publicDesigns.some((piece) => piece.id === designId)) {
         setInitialDesignOpenId(designId);
       }
       handledShareSearchRef.current = true;
@@ -272,8 +309,8 @@ export default function App() {
     isJournalArticleRoute,
     isLoadingProjects,
     isLoadingDesigns,
-    projects,
-    designs,
+    publicProjects,
+    publicDesigns,
   ]);
 
   const handleToggleTheme = () => {
@@ -301,17 +338,17 @@ export default function App() {
     }
   };
 
-  const selectedProject = getProjectBySlug(projects, selectedProjectSlug);
+  const selectedProject = getProjectBySlug(publicProjects, selectedProjectSlug);
 
-  // Auto-hide empty dynamic sections once loaded cleanly
+  // Auto-hide empty dynamic sections once loaded cleanly (drafts excluded from public view)
   const showProjectsSection =
-    isLoadingProjects || Boolean(projectsError) || projects.length > 0;
+    isLoadingProjects || Boolean(projectsError) || publicProjects.length > 0;
   const showDesignsSection =
-    isLoadingDesigns || Boolean(designsError) || designs.length > 0;
+    isLoadingDesigns || Boolean(designsError) || publicDesigns.length > 0;
   const showCertsSection =
-    isLoadingCerts || Boolean(certsError) || certificates.length > 0;
+    isLoadingCerts || Boolean(certsError) || publicCertificates.length > 0;
   const showJournalSection =
-    isLoadingJournal || Boolean(journalError) || journalEntries.length > 0;
+    isLoadingJournal || Boolean(journalError) || publicJournalEntries.length > 0;
 
   const visibleSectionIds = OBSERVED_SECTIONS.filter((id) => {
     if (id === 'projects') return showProjectsSection;
@@ -336,27 +373,16 @@ export default function App() {
   });
 
   useEffect(() => {
-    const canonicalUrl = window.location.origin + window.location.pathname;
-    let canonicalLink = document.querySelector<HTMLLinkElement>(
-      'link[rel="canonical"]'
-    );
-    if (!canonicalLink) {
-      canonicalLink = document.createElement('link');
-      canonicalLink.rel = 'canonical';
-      document.head.appendChild(canonicalLink);
+    if (isJournalArticleRoute) {
+      return;
     }
-    canonicalLink.href = canonicalUrl;
-
-    let ogUrlMeta = document.querySelector<HTMLMetaElement>(
-      'meta[property="og:url"]'
-    );
-    if (!ogUrlMeta) {
-      ogUrlMeta = document.createElement('meta');
-      ogUrlMeta.setAttribute('property', 'og:url');
-      document.head.appendChild(ogUrlMeta);
-    }
-    ogUrlMeta.content = canonicalUrl;
-  }, [pathname]);
+    applyRouteSeoMeta({
+      pathname,
+      title: isAdminRoute ? 'Admin Studio — BUKARR' : DEFAULT_SITE_TITLE,
+      ogType: isAdminRoute ? 'website' : 'profile',
+      profile: isAdminRoute ? undefined : profileContent,
+    });
+  }, [pathname, isAdminRoute, isJournalArticleRoute, profileContent]);
 
   useEffect(() => {
     if (isAdminRoute) return;
@@ -417,7 +443,10 @@ export default function App() {
       downloadCustomCv(customCv);
       return;
     }
-    downloadBukarrCv({ projects, certifications: certificates });
+    downloadBukarrCv({
+      projects: publicProjects,
+      certifications: publicCertificates,
+    });
   };
 
   if (isAdminRoute) {
@@ -435,6 +464,7 @@ export default function App() {
             void loadJournalEntries();
             void loadDisplayPicture();
             void loadCustomCv();
+            void loadProfileContent();
           }}
         />
       </MotionConfig>
@@ -443,7 +473,10 @@ export default function App() {
 
   if (isJournalArticleRoute) {
     const sharedFromHash = decodeJournalFromHash(locationHash);
-    const localMatch = getJournalEntryBySlug(journalEntries, journalArticleSlug);
+    const localMatch = getJournalEntryBySlug(
+      publicJournalEntries,
+      journalArticleSlug
+    );
     const resolvedEntry = sharedFromHash ?? localMatch;
     const isArticleLoading = !resolvedEntry && isLoadingJournal;
 
@@ -463,6 +496,7 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div className="min-h-screen bg-canvas text-ink transition-colors duration-200">
+        <ScrollProgressBar />
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:bg-ink focus:px-4 focus:py-2 focus:text-xs focus:font-medium focus:text-canvas"
@@ -483,16 +517,20 @@ export default function App() {
           <HeroSection
             displayPicture={displayPicture}
             isDisplayPictureLoading={isLoadingDisplayPicture}
+            profileContent={profileContent}
             onNavigateSection={handleNavigateSection}
             onContactClick={handleContactClick}
             onDownloadCv={handleDownloadCv}
           />
 
-          <AboutSection onDownloadCv={handleDownloadCv} />
+          <AboutSection
+            profileContent={profileContent}
+            onDownloadCv={handleDownloadCv}
+          />
 
           {showProjectsSection && (
             <SelectedProjectsSection
-              projects={projects}
+              projects={publicProjects}
               isLoading={isLoadingProjects}
               error={projectsError}
               onRetry={() => void loadProjects()}
@@ -502,7 +540,7 @@ export default function App() {
 
           {showDesignsSection && (
             <GraphicDesignSection
-              designs={designs}
+              designs={publicDesigns}
               isLoading={isLoadingDesigns}
               error={designsError}
               onRetry={() => void loadDesigns()}
@@ -512,11 +550,11 @@ export default function App() {
             />
           )}
 
-          <ExperienceSection />
+          <ExperienceSection experience={profileContent.experience} />
 
           {showCertsSection && (
             <CertificationsSection
-              certificates={certificates}
+              certificates={publicCertificates}
               isLoading={isLoadingCerts}
               error={certsError}
               onRetry={() => void loadCertificates()}
@@ -526,7 +564,7 @@ export default function App() {
 
           {showJournalSection && (
             <JournalSection
-              entries={journalEntries}
+              entries={publicJournalEntries}
               isLoading={isLoadingJournal}
               error={journalError}
               onRetry={() => void loadJournalEntries()}
@@ -535,7 +573,11 @@ export default function App() {
             />
           )}
 
-          <ContactSection nameInputRef={nameInputRef} theme={theme} />
+          <ContactSection
+            nameInputRef={nameInputRef}
+            theme={theme}
+            profileContent={profileContent}
+          />
         </main>
 
         <Footer
@@ -544,7 +586,7 @@ export default function App() {
         />
 
         <CaseStudyModal
-          projects={projects}
+          projects={publicProjects}
           project={selectedProject}
           onSelectProject={setSelectedProjectSlug}
           onClose={() => setSelectedProjectSlug(null)}

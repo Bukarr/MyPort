@@ -66,6 +66,7 @@ export function AdminCertificatesTab({
   const [kind, setKind] = useState<string>(CERTIFICATE_KINDS[0]);
   const [detail, setDetail] = useState('');
   const [credentialUrl, setCredentialUrl] = useState('');
+  const [published, setPublished] = useState(true);
   const [optimizedImage, setOptimizedImage] =
     useState<OptimizedImageResult | null>(null);
 
@@ -88,6 +89,7 @@ export function AdminCertificatesTab({
       setKind(cert.kind || CERTIFICATE_KINDS[0]);
       setDetail(cert.detail);
       setCredentialUrl(cert.credentialUrl || '');
+      setPublished(cert.published !== false);
     } else {
       setTitle('');
       setIssuer('');
@@ -95,6 +97,7 @@ export function AdminCertificatesTab({
       setKind(CERTIFICATE_KINDS[0]);
       setDetail('');
       setCredentialUrl('');
+      setPublished(true);
     }
     setOptimizedImage(null);
     setFormErrors({});
@@ -197,11 +200,15 @@ export function AdminCertificatesTab({
           width: optimizedImage?.width,
           height: optimizedImage?.height,
           byteSize: optimizedImage?.byteSize,
+          published,
         });
         onItemsChange(mergeItemOnCreate(items, created));
         onNotify({
           type: 'success',
-          message: `Published certificate "${created.title}".`,
+          message:
+            created.published === false
+              ? `Saved certificate "${created.title}" as a draft.`
+              : `Published certificate "${created.title}".`,
         });
         handleCancelForm();
       } else if (mode === 'edit' && editingCert) {
@@ -217,11 +224,15 @@ export function AdminCertificatesTab({
           width: optimizedImage?.width ?? editingCert.width,
           height: optimizedImage?.height ?? editingCert.height,
           byteSize: optimizedImage?.byteSize ?? editingCert.byteSize,
+          published,
         });
         onItemsChange(mergeItemOnUpdate(items, updated));
         onNotify({
           type: 'success',
-          message: `Updated certificate "${updated.title}".`,
+          message:
+            updated.published === false
+              ? `Updated certificate "${updated.title}" (Draft).`
+              : `Updated certificate "${updated.title}".`,
         });
         handleCancelForm();
       }
@@ -580,6 +591,32 @@ export function AdminCertificatesTab({
               )}
             </div>
 
+            <label
+              htmlFor="admin-cert-published-toggle"
+              className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-hairline bg-canvas px-4 py-3 transition-colors hover:border-accent/60"
+            >
+              <div>
+                <p className="text-xs font-medium text-ink">
+                  {published
+                    ? 'Published (visible on public site)'
+                    : 'Save as Draft (hidden from visitors)'}
+                </p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">
+                  {published
+                    ? 'Uncheck to keep this credential hidden until you are ready.'
+                    : 'Drafts remain only inside your admin panel.'}
+                </p>
+              </div>
+              <input
+                id="admin-cert-published-toggle"
+                data-testid="admin-cert-published-toggle"
+                type="checkbox"
+                checked={published}
+                onChange={(e) => setPublished(e.target.checked)}
+                className="h-4 w-4 shrink-0 accent-[#C6A15B]"
+              />
+            </label>
+
             <div className="flex flex-wrap items-center justify-end gap-3 border-t border-hairline pt-4">
               <button
                 type="button"
@@ -604,9 +641,9 @@ export function AdminCertificatesTab({
                     <span>Saving...</span>
                   </>
                 ) : mode === 'edit' ? (
-                  <span>Save Changes</span>
+                  <span>{published ? 'Save Changes' : 'Save Draft'}</span>
                 ) : (
-                  <span>Save &amp; Publish</span>
+                  <span>{published ? 'Save & Publish' : 'Save as Draft'}</span>
                 )}
               </button>
             </div>
@@ -672,7 +709,12 @@ export function AdminCertificatesTab({
             Certificates &amp; Credentials
           </p>
           <h2 className="mt-1 font-display text-xl font-semibold text-ink">
-            Published Credentials ({items.length})
+            Credentials ({items.length})
+            {items.some((item) => item.published === false) && (
+              <span className="ml-2 font-mono text-xs font-normal text-ink-muted">
+                · {items.filter((item) => item.published === false).length} Draft
+              </span>
+            )}
           </h2>
         </div>
 
@@ -726,12 +768,17 @@ export function AdminCertificatesTab({
                     className="h-16 w-24 shrink-0 rounded-lg border border-hairline bg-surface object-cover"
                   />
                   <div className="min-w-0">
-                    <p className="font-mono text-[11px] text-accent">
-                      {cert.kind}
-                      <span className="text-ink-muted">
-                        {' '}
-                        · {cert.issueDate}
-                      </span>
+                    <p className="flex flex-wrap items-center gap-x-1 font-mono text-[11px] text-accent">
+                      <span>{cert.kind}</span>
+                      <span className="text-ink-muted">· {cert.issueDate}</span>
+                      {cert.published === false && (
+                        <span
+                          data-testid={`admin-draft-badge-cert-${cert.id}`}
+                          className="ml-1 inline-flex items-center rounded border border-hairline bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary"
+                        >
+                          Draft
+                        </span>
+                      )}
                     </p>
                     <h3 className="mt-1 truncate font-display text-sm font-semibold text-ink">
                       {cert.title}

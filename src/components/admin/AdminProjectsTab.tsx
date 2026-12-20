@@ -93,6 +93,7 @@ export function AdminProjectsTab({
     useState<DiagramVariant>('systems-blueprint');
   const [liveUrl, setLiveUrl] = useState('');
   const [repoUrl, setRepoUrl] = useState('');
+  const [published, setPublished] = useState(true);
   const [draftImages, setDraftImages] = useState<DraftProjectImage[]>([]);
 
   const [isOptimizing, setIsOptimizing] = useState(false);
@@ -120,6 +121,7 @@ export function AdminProjectsTab({
       setDiagramVariant(project.diagramVariant || 'systems-blueprint');
       setLiveUrl(project.liveUrl || '');
       setRepoUrl(project.repoUrl || '');
+      setPublished(project.published !== false);
       setDraftImages(
         normalizeProjectImages(
           project.images.map((img) => ({
@@ -148,6 +150,7 @@ export function AdminProjectsTab({
       setDiagramVariant('systems-blueprint');
       setLiveUrl('');
       setRepoUrl('');
+      setPublished(true);
       setDraftImages([]);
     }
     setImageError(null);
@@ -271,6 +274,7 @@ export function AdminProjectsTab({
       diagramVariant,
       liveUrl: liveUrl.trim() || undefined,
       repoUrl: repoUrl.trim() || undefined,
+      published,
       images: normalizeProjectImages(draftImages).map((img, idx) => ({
         id: img.id,
         existingUrl: img.existingUrl,
@@ -291,7 +295,10 @@ export function AdminProjectsTab({
         onItemsChange(mergeItemOnCreate(items, created));
         onNotify({
           type: 'success',
-          message: `Published project "${created.title}".`,
+          message:
+            created.published === false
+              ? `Saved project "${created.title}" as a draft.`
+              : `Published project "${created.title}".`,
         });
         handleCancelForm();
       } else if (mode === 'edit' && editingProject) {
@@ -299,7 +306,10 @@ export function AdminProjectsTab({
         onItemsChange(mergeItemOnUpdate(items, updated));
         onNotify({
           type: 'success',
-          message: `Updated project "${updated.title}".`,
+          message:
+            updated.published === false
+              ? `Updated project "${updated.title}" (Draft).`
+              : `Updated project "${updated.title}".`,
         });
         handleCancelForm();
       }
@@ -876,6 +886,32 @@ export function AdminProjectsTab({
               </div>
             </div>
 
+            <label
+              htmlFor="admin-project-published-toggle"
+              className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-hairline bg-canvas px-4 py-3 transition-colors hover:border-accent/60"
+            >
+              <div>
+                <p className="text-xs font-medium text-ink">
+                  {published
+                    ? 'Published (visible on public site)'
+                    : 'Save as Draft (hidden from visitors)'}
+                </p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">
+                  {published
+                    ? 'Uncheck to keep this project hidden while you refine screenshots or copy.'
+                    : 'Drafts remain only inside your admin panel.'}
+                </p>
+              </div>
+              <input
+                id="admin-project-published-toggle"
+                data-testid="admin-project-published-toggle"
+                type="checkbox"
+                checked={published}
+                onChange={(e) => setPublished(e.target.checked)}
+                className="h-4 w-4 shrink-0 accent-[#C6A15B]"
+              />
+            </label>
+
             <div className="flex flex-wrap items-center justify-end gap-3 border-t border-hairline pt-4">
               <button
                 type="button"
@@ -897,12 +933,12 @@ export function AdminProjectsTab({
                       className="h-3.5 w-3.5 animate-spin"
                       aria-hidden="true"
                     />
-                    <span>Publishing...</span>
+                    <span>{published ? 'Publishing...' : 'Saving draft...'}</span>
                   </>
                 ) : mode === 'edit' ? (
-                  <span>Save Changes</span>
+                  <span>{published ? 'Save Changes' : 'Save Draft'}</span>
                 ) : (
-                  <span>Save &amp; Publish</span>
+                  <span>{published ? 'Save & Publish' : 'Save as Draft'}</span>
                 )}
               </button>
             </div>
@@ -963,7 +999,12 @@ export function AdminProjectsTab({
         <div>
           <p className="font-mono text-xs text-accent">Tech Projects</p>
           <h2 className="mt-1 font-display text-xl font-semibold text-ink">
-            Published Engineering Projects ({items.length})
+            Engineering Projects ({items.length})
+            {items.some((item) => item.published === false) && (
+              <span className="ml-2 font-mono text-xs font-normal text-ink-muted">
+                · {items.filter((item) => item.published === false).length} Draft
+              </span>
+            )}
           </h2>
         </div>
 
@@ -1028,14 +1069,23 @@ export function AdminProjectsTab({
                     )}
                   </div>
                   <div className="min-w-0">
-                    <p className="font-mono text-[11px] text-accent">
-                      {project.index || String(idx + 1).padStart(2, '0')} ·{' '}
-                      {project.categoryLabel}
+                    <p className="flex flex-wrap items-center gap-x-1 font-mono text-[11px] text-accent">
+                      <span>
+                        {project.index || String(idx + 1).padStart(2, '0')} ·{' '}
+                        {project.categoryLabel}
+                      </span>
                       <span className="text-ink-muted">
-                        {' '}
                         · {project.images.length} screenshot
                         {project.images.length === 1 ? '' : 's'}
                       </span>
+                      {project.published === false && (
+                        <span
+                          data-testid={`admin-draft-badge-project-${project.id}`}
+                          className="ml-1 inline-flex items-center rounded border border-hairline bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary"
+                        >
+                          Draft
+                        </span>
+                      )}
                     </p>
                     <h3 className="mt-1 truncate font-display text-sm font-semibold text-ink">
                       {project.title}

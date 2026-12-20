@@ -1,9 +1,11 @@
 import {
+  DEFAULT_PROFILE_CONTENT,
   JOURNAL_TOPIC_OPTIONS,
   PROFILE,
   type CertificateItem,
   type CustomCvItem,
   type DisplayPictureItem,
+  type EditableProfileContent,
   type GraphicDesignPiece,
   type JournalEntry,
   type JournalTopic,
@@ -17,6 +19,7 @@ import {
   MAX_CV_BYTES,
   normalizeProjectImages,
   parseParagraphs,
+  sanitizeEditableProfileContent,
   validateAdminPasswordStrength,
   validateCertificateFormInput,
   validateJournalFormInput,
@@ -40,6 +43,7 @@ export interface SaveDesignPayload {
   width?: number;
   height?: number;
   byteSize?: number;
+  published?: boolean;
 }
 
 export interface SaveCertificatePayload {
@@ -54,6 +58,7 @@ export interface SaveCertificatePayload {
   width?: number;
   height?: number;
   byteSize?: number;
+  published?: boolean;
 }
 
 export interface SaveProjectImagePayload {
@@ -85,6 +90,7 @@ export interface SaveProjectPayload {
   images: SaveProjectImagePayload[];
   liveUrl?: string;
   repoUrl?: string;
+  published?: boolean;
 }
 
 export interface SaveJournalPayload {
@@ -95,6 +101,7 @@ export interface SaveJournalPayload {
   content: string;
   externalUrl?: string;
   externalLabel?: string;
+  published?: boolean;
 }
 
 export interface SaveDisplayPicturePayload {
@@ -133,7 +140,8 @@ type LocalEditKey =
   | 'projects'
   | 'journal'
   | 'displayPicture'
-  | 'customCv';
+  | 'customCv'
+  | 'profileContent';
 
 const DB_NAME = 'bukarr_portfolio_cms_v1';
 const DB_VERSION = 3;
@@ -142,10 +150,12 @@ const SESSION_STORAGE_KEY = 'bukarr_cms_session_v1';
 const LOCAL_EDITS_STORAGE_KEY = 'bukarr_cms_local_edits_v1';
 const DISPLAY_PICTURE_HINT_KEY = 'bukarr_cms_dp_hint_v1';
 const DISPLAY_PICTURE_CACHE_KEY = 'bukarr_cms_dp_cache_v1';
+const PROFILE_CONTENT_CACHE_KEY = 'bukarr_cms_profile_cache_v1';
 const MAX_DP_LOCAL_CACHE_BYTES = 400_000;
 const PBKDF2_ITERATIONS = 100_000;
 const DISPLAY_PICTURE_ID = 'hero-display-picture' as const;
 const CUSTOM_CV_ID = 'custom-cv' as const;
+const PROFILE_CONTENT_ID = 'profile-content' as const;
 
 const memoryStores: Record<CmsStoreName, unknown[]> = {
   designs: [],
@@ -256,6 +266,7 @@ export function buildDesignRecord(
     width: payload.width,
     height: payload.height,
     byteSize: payload.byteSize,
+    published: payload.published !== false,
     createdAt: now,
     updatedAt: now,
   };
@@ -298,6 +309,10 @@ export function buildUpdatedDesignRecord(
     width: payload.width ?? existing.width,
     height: payload.height ?? existing.height,
     byteSize: payload.byteSize ?? existing.byteSize,
+    published:
+      typeof payload.published === 'boolean'
+        ? payload.published
+        : existing.published !== false,
     updatedAt: now,
   };
 }
@@ -339,6 +354,7 @@ export function buildCertificateRecord(
     width: payload.width,
     height: payload.height,
     byteSize: payload.byteSize,
+    published: payload.published !== false,
     createdAt: now,
     updatedAt: now,
   };
@@ -387,6 +403,10 @@ export function buildUpdatedCertificateRecord(
     width: payload.width ?? existing.width,
     height: payload.height ?? existing.height,
     byteSize: payload.byteSize ?? existing.byteSize,
+    published:
+      typeof payload.published === 'boolean'
+        ? payload.published
+        : existing.published !== false,
     updatedAt: now,
   };
 }
@@ -476,6 +496,7 @@ export function buildProjectRecord(
     images,
     liveUrl: payload.liveUrl?.trim() || undefined,
     repoUrl: payload.repoUrl?.trim() || undefined,
+    published: payload.published !== false,
     createdAt: now,
     updatedAt: now,
   };
@@ -531,6 +552,10 @@ export function buildUpdatedProjectRecord(
     images,
     liveUrl: payload.liveUrl?.trim() || undefined,
     repoUrl: payload.repoUrl?.trim() || undefined,
+    published:
+      typeof payload.published === 'boolean'
+        ? payload.published
+        : existing.published !== false,
     updatedAt: now,
   };
 }
@@ -607,6 +632,7 @@ export function buildJournalRecord(
     paragraphs,
     externalUrl: payload.externalUrl?.trim() || undefined,
     externalLabel: payload.externalLabel?.trim() || undefined,
+    published: payload.published !== false,
     createdAt: now,
     updatedAt: now,
   };
@@ -650,6 +676,10 @@ export function buildUpdatedJournalRecord(
     paragraphs: parseParagraphs(payload.content),
     externalUrl: payload.externalUrl?.trim() || undefined,
     externalLabel: payload.externalLabel?.trim() || undefined,
+    published:
+      typeof payload.published === 'boolean'
+        ? payload.published
+        : existing.published !== false,
     updatedAt: now,
   };
 }
@@ -1054,6 +1084,31 @@ export function readCachedDisplayPicture(): DisplayPictureItem | null {
   }
 }
 
+function writeCachedProfileContent(item: EditableProfileContent | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!item) {
+      window.localStorage.removeItem(PROFILE_CONTENT_CACHE_KEY);
+      return;
+    }
+    window.localStorage.setItem(PROFILE_CONTENT_CACHE_KEY, JSON.stringify(item));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+export function readCachedProfileContent(): EditableProfileContent {
+  if (typeof window === 'undefined') return DEFAULT_PROFILE_CONTENT;
+  try {
+    const raw = window.localStorage.getItem(PROFILE_CONTENT_CACHE_KEY);
+    if (!raw) return DEFAULT_PROFILE_CONTENT;
+    const sanitized = sanitizeEditableProfileContent(JSON.parse(raw));
+    return sanitized ?? DEFAULT_PROFILE_CONTENT;
+  } catch {
+    return DEFAULT_PROFILE_CONTENT;
+  }
+}
+
 async function loadStaticSnapshot(): Promise<PortfolioBackupSnapshot | null> {
   if (typeof window === 'undefined' || typeof window.fetch !== 'function') {
     return null;
@@ -1195,6 +1250,31 @@ export async function fetchCustomCv(): Promise<CustomCvItem | null> {
   }
   const snapshot = await loadStaticSnapshot();
   return snapshot?.customCv ?? null;
+}
+
+export async function fetchProfileContent(): Promise<EditableProfileContent> {
+  const local =
+    await readSettingRecord<EditableProfileContent>(PROFILE_CONTENT_ID);
+  if (local) {
+    const clean = sanitizeEditableProfileContent(local);
+    if (clean) {
+      writeCachedProfileContent(clean);
+      return clean;
+    }
+  }
+  if (hasLocalEdit('profileContent')) {
+    writeCachedProfileContent(null);
+    return DEFAULT_PROFILE_CONTENT;
+  }
+  const snapshot = await loadStaticSnapshot();
+  if (snapshot?.profileContent) {
+    const clean = sanitizeEditableProfileContent(snapshot.profileContent);
+    if (clean) {
+      writeCachedProfileContent(clean);
+      return clean;
+    }
+  }
+  return DEFAULT_PROFILE_CONTENT;
 }
 
 // ---------------------------------------------------------------------------
@@ -1545,20 +1625,57 @@ export async function deleteAdminCustomCv(): Promise<void> {
   markLocalEdited('customCv');
 }
 
+export async function saveAdminProfileContent(
+  input: Omit<EditableProfileContent, 'id' | 'updatedAt'>
+): Promise<EditableProfileContent> {
+  requireStudioSession();
+  const candidate: EditableProfileContent = {
+    ...input,
+    id: PROFILE_CONTENT_ID,
+    updatedAt: new Date().toISOString(),
+  };
+  const sanitized = sanitizeEditableProfileContent(candidate);
+  if (!sanitized) {
+    throw new Error(
+      'Please provide a valid Hero headline, bio description, and email address.'
+    );
+  }
+  await upsertSettingRecord(sanitized);
+  markLocalEdited('profileContent');
+  writeCachedProfileContent(sanitized);
+  return sanitized;
+}
+
+export async function resetAdminProfileContent(): Promise<EditableProfileContent> {
+  requireStudioSession();
+  await removeSettingRecord(PROFILE_CONTENT_ID);
+  markLocalEdited('profileContent');
+  writeCachedProfileContent(null);
+  return DEFAULT_PROFILE_CONTENT;
+}
+
 // ---------------------------------------------------------------------------
 // Portable Backup Export / Import (JSON + Static Snapshot)
 // ---------------------------------------------------------------------------
 export async function exportFullPortfolioBackup(): Promise<PortfolioBackupSnapshot> {
   requireStudioSession();
-  const [designs, certificates, projects, journal, displayPicture, customCv] =
-    await Promise.all([
-      fetchDesigns(),
-      fetchCertificates(),
-      fetchProjects(),
-      fetchJournalEntries(),
-      fetchDisplayPicture(),
-      fetchCustomCv(),
-    ]);
+  const [
+    designs,
+    certificates,
+    projects,
+    journal,
+    displayPicture,
+    customCv,
+    profileContent,
+  ] = await Promise.all([
+    fetchDesigns(),
+    fetchCertificates(),
+    fetchProjects(),
+    fetchJournalEntries(),
+    fetchDisplayPicture(),
+    fetchCustomCv(),
+    fetchProfileContent(),
+  ]);
 
   return {
     version: 1,
@@ -1569,6 +1686,7 @@ export async function exportFullPortfolioBackup(): Promise<PortfolioBackupSnapsh
     journal,
     displayPicture,
     customCv,
+    profileContent,
   };
 }
 
@@ -1598,12 +1716,17 @@ export async function importFullPortfolioBackup(
     sortOrder: idx,
   }));
 
-  const nextSettings: Array<DisplayPictureItem | CustomCvItem> = [];
+  const nextSettings: Array<
+    DisplayPictureItem | CustomCvItem | EditableProfileContent
+  > = [];
   if (clean.displayPicture) {
     nextSettings.push({ ...clean.displayPicture, id: DISPLAY_PICTURE_ID });
   }
   if (clean.customCv) {
     nextSettings.push({ ...clean.customCv, id: CUSTOM_CV_ID });
+  }
+  if (clean.profileContent) {
+    nextSettings.push({ ...clean.profileContent, id: PROFILE_CONTENT_ID });
   }
 
   await Promise.all([
@@ -1620,8 +1743,10 @@ export async function importFullPortfolioBackup(
   markLocalEdited('journal');
   markLocalEdited('displayPicture');
   markLocalEdited('customCv');
+  markLocalEdited('profileContent');
   writeDisplayPictureHint(Boolean(clean.displayPicture?.imageUrl));
   writeCachedDisplayPicture(clean.displayPicture);
+  writeCachedProfileContent(clean.profileContent ?? null);
 
   cachedStaticSnapshot = undefined;
 
@@ -1634,5 +1759,6 @@ export async function importFullPortfolioBackup(
     journal,
     displayPicture: clean.displayPicture,
     customCv: clean.customCv,
+    profileContent: clean.profileContent ?? null,
   };
 }

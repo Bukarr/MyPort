@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ABOUT_JOURNEY,
+  DEFAULT_PROFILE_CONTENT,
   EXPERIENCE_TIMELINE,
   GRAPHIC_DESIGN_CATEGORIES,
   GROWING_INTERESTS,
@@ -33,7 +34,9 @@ import {
   decodeJournalFromHash,
   extractJournalSlugFromPath,
   extractShareParams,
+  filterPublishedItems,
   getPrimaryProjectImage,
+  isSafeContactHref,
   isValidOptionalHttpUrl,
   MAX_CV_BYTES,
   normalizeProjectImages,
@@ -43,6 +46,7 @@ import {
   removeProjectImageById,
   reorderListItems,
   reorderProjectImages,
+  sanitizeEditableProfileContent,
   setPrimaryProjectImage,
   validateAdminPasswordStrength,
   validateCertificateFormInput,
@@ -50,6 +54,17 @@ import {
   validatePortfolioBackupSnapshot,
   validateProjectFormInput,
 } from './cmsValidation';
+import { buildVCardContent } from './vcard';
+import {
+  buildAbsoluteUrl,
+  buildArticleJsonLd,
+  buildPersonJsonLd,
+  buildRobotsDirective,
+  DEFAULT_SITE_DESCRIPTION,
+  DEFAULT_SITE_TITLE,
+  PRIVATE_ROBOTS_DIRECTIVE,
+  PUBLIC_ROBOTS_DIRECTIVE,
+} from './seo';
 import { parseInlineMarkdown, parseRichArticleBlocks } from './richText';
 import { generateBukarrCvPdfBytes } from './cvPdf';
 import {
@@ -727,5 +742,144 @@ test('backup snapshot validator, custom CV record builder, reorder helper, and s
   assert.equal(
     extractShareParams(new URL(designUrl).search).designId,
     'design-123'
+  );
+});
+
+test('vCard builder, draft filtering, safe contact links, and profile content sanitization work properly', () => {
+  // vCard 3.0 output
+  const vcard = buildVCardContent({
+    ...DEFAULT_PROFILE_CONTENT,
+    email: 'test@example.com',
+    whatsappNumber: '2348027957871',
+    location: 'Zaria, Kaduna State, Nigeria',
+    directChannels: [
+      { label: 'GitHub', value: '@Bukarr', href: 'https://github.com/Bukarr' },
+      { label: 'Bad', value: 'bad', href: 'javascript:alert(1)' },
+    ],
+  });
+  assert.ok(vcard.startsWith('BEGIN:VCARD\r\nVERSION:3.0\r\n'));
+  assert.ok(vcard.includes('EMAIL;TYPE=INTERNET:test@example.com'));
+  assert.ok(vcard.includes('TEL;TYPE=CELL,VOICE:+2348027957871'));
+  assert.ok(vcard.includes('URL:https://github.com/Bukarr'));
+  assert.equal(vcard.includes('javascript:'), false);
+  assert.ok(vcard.endsWith('END:VCARD\r\n'));
+
+  // Draft filtering keeps items with published undefined or true, hides false
+  const mixed = [
+    { id: '1', published: true },
+    { id: '2' },
+    { id: '3', published: false },
+  ];
+  assert.deepEqual(
+    filterPublishedItems(mixed).map((item) => item.id),
+    ['1', '2']
+  );
+
+  // Safe contact href checks
+  assert.equal(isSafeContactHref('mailto:a@b.com'), true);
+  assert.equal(isSafeContactHref('tel:+2348027957871'), true);
+  assert.equal(isSafeContactHref('https://github.com/Bukarr'), true);
+  assert.equal(isSafeContactHref('javascript:alert(1)'), false);
+  assert.equal(isSafeContactHref('data:text/html,<script>'), false);
+
+  // Sanitization drops unsafe links, deduplicates stack, trims whitespace, falls back on invalid
+  const sanitized = sanitizeEditableProfileContent({
+    ...DEFAULT_PROFILE_CONTENT,
+    availabilityEnabled: true,
+    availabilityText: '  Open for full-stack roles  ',
+    headline: '  Custom Headline  ',
+    techStack: ['React', 'react', 'Python', '  '],
+    directChannels: [
+      { label: 'GitHub', value: '@Bukarr', href: 'https://github.com/Bukarr' },
+      { label: 'Injected', value: 'x', href: 'javascript:alert(1)' },
+    ],
+  });
+  assert.ok(sanitized);
+  assert.equal(sanitized.availabilityEnabled, true);
+  assert.equal(sanitized.availabilityText, 'Open for full-stack roles');
+  assert.equal(sanitized.headline, 'Custom Headline');
+  assert.deepEqual(sanitized.techStack, ['React', 'Python']);
+  assert.equal(sanitized.directChannels.length, 1);
+  assert.equal(sanitized.directChannels[0].label, 'GitHub');
+
+  // Backup snapshot with profileContent round-trips through validator
+  const snapshotWithProfile = validatePortfolioBackupSnapshot({
+    version: 1,
+    exportedAt: '2026-12-19T12:00:00.000Z',
+    designs: [],
+    certificates: [],
+    projects: [],
+    journal: [],
+    displayPicture: null,
+    customCv: null,
+    profileContent: sanitized,
+  });
+  assert.equal(snapshotWithProfile.valid, true);
+  if (snapshotWithProfile.valid) {
+    assert.equal(
+      snapshotWithProfile.snapshot.profileContent?.headline,
+      'Custom Headline'
+    );
+    assert.equal(
+      snapshotWithProfile.snapshot.profileContent?.availabilityEnabled,
+      true
+    );
+  }
+});
+
+test('SEO helpers generate search-engine-ready title, description, robots directives, and Schema.org JSON-LD', () => {
+  assert.ok(DEFAULT_SITE_TITLE.length >= 30 && DEFAULT_SITE_TITLE.length <= 65);
+  assert.ok(DEFAULT_SITE_TITLE.includes('Abubakar Sadiq Tajudeen'));
+  assert.ok(DEFAULT_SITE_TITLE.includes('BUKARR'));
+  assert.ok(
+    DEFAULT_SITE_DESCRIPTION.length >= 120 &&
+      DEFAULT_SITE_DESCRIPTION.length <= 160
+  );
+  assert.ok(DEFAULT_SITE_DESCRIPTION.includes('Zaria'));
+  assert.ok(DEFAULT_SITE_DESCRIPTION.includes('Technology Educator'));
+
+  assert.equal(
+    buildAbsoluteUrl('https://bukarr.dev/', '/assets/brand/og-cover.jpg'),
+    'https://bukarr.dev/assets/brand/og-cover.jpg'
+  );
+  assert.equal(buildRobotsDirective('/'), PUBLIC_ROBOTS_DIRECTIVE);
+  assert.equal(
+    buildRobotsDirective('/journal/my-post'),
+    PUBLIC_ROBOTS_DIRECTIVE
+  );
+  assert.equal(buildRobotsDirective('/admin'), PRIVATE_ROBOTS_DIRECTIVE);
+  assert.equal(buildRobotsDirective('/admin/settings'), PRIVATE_ROBOTS_DIRECTIVE);
+
+  const graphDoc = buildPersonJsonLd('https://bukarr.dev', DEFAULT_PROFILE_CONTENT) as {
+    '@graph': Array<Record<string, unknown>>;
+  };
+  assert.equal(graphDoc['@graph'].length, 3);
+  const person = graphDoc['@graph'].find((node) => node['@type'] === 'Person');
+  assert.ok(person);
+  assert.equal(person.name, 'Abubakar Sadiq Tajudeen');
+  assert.deepEqual(person.alternateName, ['BUKARR', 'Bukarr']);
+  assert.equal(person.image, 'https://bukarr.dev/assets/brand/og-cover.jpg');
+  assert.ok(Array.isArray(person.sameAs) && person.sameAs.length >= 2);
+  assert.ok(
+    Array.isArray(person.knowsAbout) &&
+      person.knowsAbout.includes('STEM Education')
+  );
+
+  const article = buildJournalRecord(
+    {
+      title: 'Teaching Basic STEM in Zaria',
+      topic: 'education',
+      publishedLabel: 'Dec 2026',
+      summary: 'Classroom notes on teaching foundational STEM concepts to primary learners.',
+      content: 'Hands-on exercises make foundational computing concepts clear and memorable.',
+    },
+    []
+  );
+  const articleSchema = buildArticleJsonLd(article, 'https://bukarr.dev');
+  assert.equal(articleSchema['@type'], 'BlogPosting');
+  assert.equal(articleSchema.headline, article.title);
+  assert.equal(
+    articleSchema.url,
+    `https://bukarr.dev/journal/${article.slug}`
   );
 });

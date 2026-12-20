@@ -1,8 +1,13 @@
 import type {
   CertificateItem,
   CustomCvItem,
+  DirectChannel,
   DisplayPictureItem,
+  EditableProfileContent,
+  EducationEntry,
+  ExperienceEntry,
   GraphicDesignPiece,
+  GrowingInterest,
   JournalEntry,
   JournalTopic,
   PortfolioBackupSnapshot,
@@ -685,6 +690,8 @@ export function validatePortfolioBackupSnapshot(
       ? obj.exportedAt.trim()
       : null;
 
+  const profileContent = sanitizeEditableProfileContent(obj.profileContent);
+
   return {
     valid: true,
     snapshot: {
@@ -696,7 +703,200 @@ export function validatePortfolioBackupSnapshot(
       journal,
       displayPicture,
       customCv,
+      profileContent,
     },
+  };
+}
+
+export function filterPublishedItems<T extends { published?: boolean }>(
+  items: T[]
+): T[] {
+  return items.filter((item) => item.published !== false);
+}
+
+export function isSafeContactHref(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (/^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(trimmed)) return true;
+  if (/^tel:\+?[0-9\s()-]{6,24}$/i.test(trimmed)) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function sanitizeEditableProfileContent(
+  raw: unknown
+): EditableProfileContent | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  const str = (key: string, fallback = '') =>
+    typeof obj[key] === 'string' ? (obj[key] as string).trim() : fallback;
+
+  const headline = str('headline');
+  const heroDescription = str('heroDescription');
+  const email = str('email');
+  if (!headline || !heroDescription || !email) {
+    return null;
+  }
+
+  const aboutParagraphs = Array.isArray(obj.aboutParagraphs)
+    ? (obj.aboutParagraphs as unknown[])
+        .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+        .map((p) => p.trim())
+    : [];
+
+  const seenStack = new Set<string>();
+  const techStack = Array.isArray(obj.techStack)
+    ? (obj.techStack as unknown[])
+        .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+        .map((t) => t.trim())
+        .filter((t) => {
+          const key = t.toLowerCase();
+          if (seenStack.has(key)) return false;
+          seenStack.add(key);
+          return true;
+        })
+        .slice(0, 24)
+    : [];
+
+  const affiliations = Array.isArray(obj.affiliations)
+    ? (obj.affiliations as unknown[])
+        .filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+        .map((a) => a.trim())
+    : [];
+
+  const growingInterests: GrowingInterest[] = Array.isArray(obj.growingInterests)
+    ? (obj.growingInterests as unknown[])
+        .filter(
+          (item): item is GrowingInterest =>
+            Boolean(
+              item &&
+                typeof item === 'object' &&
+                typeof (item as GrowingInterest).title === 'string' &&
+                (item as GrowingInterest).title.trim().length > 0
+            )
+        )
+        .map((item, idx) => ({
+          index: String(idx + 1).padStart(2, '0'),
+          framing:
+            typeof item.framing === 'string' && item.framing.trim()
+              ? item.framing.trim()
+              : 'Active Exploration',
+          title: item.title.trim(),
+          description:
+            typeof item.description === 'string' ? item.description.trim() : '',
+          focusPoints: Array.isArray(item.focusPoints)
+            ? item.focusPoints
+                .filter((fp): fp is string => typeof fp === 'string' && fp.trim().length > 0)
+                .map((fp) => fp.trim())
+            : [],
+        }))
+    : [];
+
+  const education: EducationEntry[] = Array.isArray(obj.education)
+    ? (obj.education as unknown[])
+        .filter(
+          (item): item is EducationEntry =>
+            Boolean(
+              item &&
+                typeof item === 'object' &&
+                typeof (item as EducationEntry).credential === 'string' &&
+                (item as EducationEntry).credential.trim().length > 0
+            )
+        )
+        .map((item) => ({
+          credential: item.credential.trim(),
+          institution:
+            typeof item.institution === 'string' ? item.institution.trim() : '',
+          period: typeof item.period === 'string' ? item.period.trim() : '',
+        }))
+    : [];
+
+  const experience: ExperienceEntry[] = Array.isArray(obj.experience)
+    ? (obj.experience as unknown[])
+        .filter(
+          (item): item is ExperienceEntry =>
+            Boolean(
+              item &&
+                typeof item === 'object' &&
+                typeof (item as ExperienceEntry).role === 'string' &&
+                (item as ExperienceEntry).role.trim().length > 0
+            )
+        )
+        .map((item, idx) => ({
+          id:
+            typeof item.id === 'string' && item.id.trim()
+              ? item.id.trim()
+              : `exp-${idx + 1}`,
+          period: typeof item.period === 'string' ? item.period.trim() : '',
+          category:
+            typeof item.category === 'string' ? item.category.trim() : '',
+          location:
+            typeof item.location === 'string' ? item.location.trim() : '',
+          role: item.role.trim(),
+          organization:
+            typeof item.organization === 'string'
+              ? item.organization.trim()
+              : '',
+          description:
+            typeof item.description === 'string' ? item.description.trim() : '',
+          highlights: Array.isArray(item.highlights)
+            ? item.highlights
+                .filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
+                .map((h) => h.trim())
+            : [],
+        }))
+    : [];
+
+  const directChannels: DirectChannel[] = Array.isArray(obj.directChannels)
+    ? (obj.directChannels as unknown[])
+        .filter(
+          (item): item is DirectChannel =>
+            Boolean(
+              item &&
+                typeof item === 'object' &&
+                typeof (item as DirectChannel).label === 'string' &&
+                (item as DirectChannel).label.trim().length > 0 &&
+                typeof (item as DirectChannel).href === 'string' &&
+                isSafeContactHref((item as DirectChannel).href)
+            )
+        )
+        .map((item) => ({
+          label: item.label.trim(),
+          value: typeof item.value === 'string' ? item.value.trim() : '',
+          href: item.href.trim(),
+        }))
+    : [];
+
+  return {
+    id: 'profile-content',
+    availabilityEnabled:
+      typeof obj.availabilityEnabled === 'boolean'
+        ? obj.availabilityEnabled
+        : true,
+    availabilityText:
+      str('availabilityText', 'Available for projects & workshops') ||
+      'Available for projects & workshops',
+    location: str('location'),
+    headline,
+    heroDescription,
+    originQuote: str('originQuote'),
+    aboutParagraphs,
+    techStack,
+    growingInterests,
+    education,
+    affiliations,
+    experience,
+    email,
+    whatsappNumber: str('whatsappNumber').replace(/[^\d]/g, ''),
+    whatsappDisplay: str('whatsappDisplay'),
+    directChannels,
+    updatedAt: str('updatedAt', new Date().toISOString()),
   };
 }
 
@@ -704,6 +904,7 @@ export type {
   CertificateItem,
   CustomCvItem,
   DisplayPictureItem,
+  EditableProfileContent,
   GraphicDesignPiece,
   JournalEntry,
   PortfolioBackupSnapshot,

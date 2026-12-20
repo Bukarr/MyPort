@@ -1,18 +1,21 @@
 import { Download } from 'lucide-react';
 import {
-  ABOUT_JOURNEY,
   CORE_ROLES,
-  GROWING_INTERESTS,
+  DEFAULT_PROFILE_CONTENT,
   PROFILE,
-  TECH_STACK,
+  type EditableProfileContent,
 } from '../data/portfolioData';
 import { downloadBukarrCv } from '../utils/cvPdf';
 
 interface AboutSectionProps {
+  profileContent?: EditableProfileContent;
   onDownloadCv?: () => void;
 }
 
-export function AboutSection({ onDownloadCv }: AboutSectionProps) {
+export function AboutSection({
+  profileContent = DEFAULT_PROFILE_CONTENT,
+  onDownloadCv,
+}: AboutSectionProps) {
   const coreDisciplines = CORE_ROLES.map((role) => role.title).join(' · ');
 
   return (
@@ -36,12 +39,12 @@ export function AboutSection({ onDownloadCv }: AboutSectionProps) {
             </h2>
 
             <blockquote className="mt-8 border-y border-hairline py-5 font-display text-lg font-medium leading-[1.6] tracking-[-0.012em] text-ink">
-              {ABOUT_JOURNEY.originQuote}
+              {profileContent.originQuote}
             </blockquote>
 
             <div className="mt-7 space-y-4 text-[15px] font-normal leading-[1.74] text-ink-secondary">
-              {ABOUT_JOURNEY.paragraphs.map((paragraph) => (
-                <p key={paragraph.slice(0, 32)}>{paragraph}</p>
+              {profileContent.aboutParagraphs.map((paragraph, idx) => (
+                <p key={`${idx}-${paragraph.slice(0, 24)}`}>{paragraph}</p>
               ))}
             </div>
           </div>
@@ -51,7 +54,7 @@ export function AboutSection({ onDownloadCv }: AboutSectionProps) {
             <div className="rounded-xl border border-hairline bg-surface p-7 transition-colors duration-200">
               <div className="flex items-center justify-between border-b border-hairline pb-4 font-mono text-xs">
                 <span className="text-accent">Profile Summary</span>
-                <span className="text-ink-muted">{PROFILE.location}</span>
+                <span className="text-ink-muted">{profileContent.location}</span>
               </div>
 
               <dl className="mt-5 divide-y divide-hairline text-sm">
@@ -71,8 +74,11 @@ export function AboutSection({ onDownloadCv }: AboutSectionProps) {
                   <dt className="font-mono text-xs text-ink-muted">
                     Tech Stack
                   </dt>
-                  <dd className="mt-1 font-mono text-xs text-ink">
-                    {TECH_STACK.join(' · ')}
+                  <dd
+                    data-testid="about-tech-stack"
+                    className="mt-1 font-mono text-xs text-ink"
+                  >
+                    {profileContent.techStack.join(' · ')}
                   </dd>
                 </div>
                 <div className="py-3">
@@ -80,8 +86,8 @@ export function AboutSection({ onDownloadCv }: AboutSectionProps) {
                     Education
                   </dt>
                   <dd className="mt-2 space-y-3">
-                    {ABOUT_JOURNEY.education.map((edu) => (
-                      <div key={edu.credential}>
+                    {profileContent.education.map((edu, idx) => (
+                      <div key={`${edu.credential}-${idx}`}>
                         <p className="font-medium text-ink">
                           {edu.credential}
                         </p>
@@ -114,8 +120,11 @@ export function AboutSection({ onDownloadCv }: AboutSectionProps) {
                 Community & Academic Affiliations
               </h3>
               <ul className="mt-4 divide-y divide-hairline/80 border-t border-hairline/80">
-                {ABOUT_JOURNEY.affiliations.map((item) => (
-                  <li key={item} className="py-2.5 text-[13px] text-ink-secondary">
+                {profileContent.affiliations.map((item, idx) => (
+                  <li
+                    key={`${idx}-${item.slice(0, 24)}`}
+                    className="py-2.5 text-[13px] text-ink-secondary"
+                  >
                     {item}
                   </li>
                 ))}
@@ -148,9 +157,9 @@ export function AboutSection({ onDownloadCv }: AboutSectionProps) {
             data-reveal-group
             className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2"
           >
-            {GROWING_INTERESTS.map((interest) => (
+            {profileContent.growingInterests.map((interest) => (
               <article
-                key={interest.title}
+                key={`${interest.index}-${interest.title}`}
                 data-reveal-item
                 className="flex flex-col justify-between rounded-xl border border-hairline bg-surface p-6 transition-colors duration-200 hover:border-accent/60"
               >
@@ -170,9 +179,9 @@ export function AboutSection({ onDownloadCv }: AboutSectionProps) {
                 </div>
 
                 <ul className="mt-5 space-y-2 border-t border-hairline pt-4">
-                  {interest.focusPoints.map((point) => (
+                  {interest.focusPoints.map((point, pIdx) => (
                     <li
-                      key={point}
+                      key={`${pIdx}-${point.slice(0, 20)}`}
                       className="flex items-start gap-2.5 text-xs leading-relaxed text-ink-muted"
                     >
                       <span

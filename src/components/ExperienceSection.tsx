@@ -1,6 +1,15 @@
-import { EXPERIENCE_TIMELINE } from '../data/portfolioData';
+import {
+  EXPERIENCE_TIMELINE,
+  type ExperienceEntry,
+} from '../data/portfolioData';
 
-export function ExperienceSection() {
+interface ExperienceSectionProps {
+  experience?: ExperienceEntry[];
+}
+
+export function ExperienceSection({
+  experience = EXPERIENCE_TIMELINE,
+}: ExperienceSectionProps) {
   return (
     <section
       id="experience"
@@ -33,9 +42,10 @@ export function ExperienceSection() {
         {/* Clean Editorial Timeline */}
         <ol
           data-reveal-group
+          data-testid="experience-timeline"
           className="mt-10 divide-y divide-hairline border-b border-hairline"
         >
-          {EXPERIENCE_TIMELINE.map((entry) => (
+          {experience.map((entry) => (
             <li
               key={entry.id}
               data-reveal-item

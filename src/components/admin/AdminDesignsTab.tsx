@@ -67,6 +67,7 @@ export function AdminDesignsTab({
   const [categoryLabel, setCategoryLabel] = useState<string>(
     GRAPHIC_DESIGN_CATEGORIES[0]
   );
+  const [published, setPublished] = useState(true);
   const [optimizedImage, setOptimizedImage] =
     useState<OptimizedImageResult | null>(null);
   const [isOptimizing, setIsOptimizing] = useState(false);
@@ -85,10 +86,12 @@ export function AdminDesignsTab({
       setTitle(piece.title);
       setDescription(piece.description);
       setCategoryLabel(piece.categoryLabel || GRAPHIC_DESIGN_CATEGORIES[0]);
+      setPublished(piece.published !== false);
     } else {
       setTitle('');
       setDescription('');
       setCategoryLabel(GRAPHIC_DESIGN_CATEGORIES[0]);
+      setPublished(true);
     }
     setOptimizedImage(null);
     setFormErrors({});
@@ -185,11 +188,15 @@ export function AdminDesignsTab({
           width: optimizedImage?.width,
           height: optimizedImage?.height,
           byteSize: optimizedImage?.byteSize,
+          published,
         });
         onItemsChange(mergeItemOnCreate(items, created));
         onNotify({
           type: 'success',
-          message: `Published "${created.title}" to Graphics Design.`,
+          message:
+            created.published === false
+              ? `Saved "${created.title}" as a draft.`
+              : `Published "${created.title}" to Graphics Design.`,
         });
         handleCancelForm();
       } else if (mode === 'edit' && editingPiece) {
@@ -202,11 +209,15 @@ export function AdminDesignsTab({
           width: optimizedImage?.width ?? editingPiece.width,
           height: optimizedImage?.height ?? editingPiece.height,
           byteSize: optimizedImage?.byteSize ?? editingPiece.byteSize,
+          published,
         });
         onItemsChange(mergeItemOnUpdate(items, updated));
         onNotify({
           type: 'success',
-          message: `Updated "${updated.title}".`,
+          message:
+            updated.published === false
+              ? `Updated "${updated.title}" (Draft).`
+              : `Updated "${updated.title}".`,
         });
         handleCancelForm();
       }
@@ -474,6 +485,32 @@ export function AdminDesignsTab({
               )}
             </div>
 
+            <label
+              htmlFor="admin-design-published-toggle"
+              className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-hairline bg-canvas px-4 py-3 transition-colors hover:border-accent/60"
+            >
+              <div>
+                <p className="text-xs font-medium text-ink">
+                  {published
+                    ? 'Published (visible on public site)'
+                    : 'Save as Draft (hidden from visitors)'}
+                </p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">
+                  {published
+                    ? 'Uncheck to keep this design hidden until you are ready to show it.'
+                    : 'Drafts remain only inside your admin panel.'}
+                </p>
+              </div>
+              <input
+                id="admin-design-published-toggle"
+                data-testid="admin-design-published-toggle"
+                type="checkbox"
+                checked={published}
+                onChange={(e) => setPublished(e.target.checked)}
+                className="h-4 w-4 shrink-0 accent-[#C6A15B]"
+              />
+            </label>
+
             <div className="flex flex-wrap items-center justify-end gap-3 border-t border-hairline pt-4">
               <button
                 type="button"
@@ -495,12 +532,12 @@ export function AdminDesignsTab({
                       className="h-3.5 w-3.5 animate-spin"
                       aria-hidden="true"
                     />
-                    <span>Publishing...</span>
+                    <span>{published ? 'Publishing...' : 'Saving draft...'}</span>
                   </>
                 ) : mode === 'edit' ? (
-                  <span>Save Changes</span>
+                  <span>{published ? 'Save Changes' : 'Save Draft'}</span>
                 ) : (
-                  <span>Save &amp; Publish</span>
+                  <span>{published ? 'Save & Publish' : 'Save as Draft'}</span>
                 )}
               </button>
             </div>
@@ -555,7 +592,12 @@ export function AdminDesignsTab({
         <div>
           <p className="font-mono text-xs text-accent">Graphics Design</p>
           <h2 className="mt-1 font-display text-xl font-semibold text-ink">
-            Published Design Works ({items.length})
+            Design Works ({items.length})
+            {items.some((item) => item.published === false) && (
+              <span className="ml-2 font-mono text-xs font-normal text-ink-muted">
+                · {items.filter((item) => item.published === false).length} Draft
+              </span>
+            )}
           </h2>
         </div>
 
@@ -609,9 +651,19 @@ export function AdminDesignsTab({
                     className="h-20 w-16 shrink-0 rounded-lg border border-hairline bg-surface object-cover"
                   />
                   <div className="min-w-0">
-                    <p className="font-mono text-[11px] text-accent">
-                      {String(idx + 1).padStart(2, '0')} · {piece.categoryLabel}
-                      <span className="text-ink-muted"> · {piece.format}</span>
+                    <p className="flex flex-wrap items-center gap-x-1 font-mono text-[11px] text-accent">
+                      <span>
+                        {String(idx + 1).padStart(2, '0')} · {piece.categoryLabel}
+                      </span>
+                      <span className="text-ink-muted">· {piece.format}</span>
+                      {piece.published === false && (
+                        <span
+                          data-testid={`admin-draft-badge-design-${piece.id}`}
+                          className="ml-1 inline-flex items-center rounded border border-hairline bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary"
+                        >
+                          Draft
+                        </span>
+                      )}
                     </p>
                     <h3 className="mt-1 truncate font-display text-sm font-semibold text-ink">
                       {piece.title}

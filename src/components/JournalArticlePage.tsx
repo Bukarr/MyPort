@@ -10,8 +10,14 @@ import { useEffect, useState } from 'react';
 import { PROFILE, type JournalEntry } from '../data/portfolioData';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { buildJournalShareUrl } from '../utils/cmsValidation';
+import {
+  applyRouteSeoMeta,
+  DEFAULT_SITE_TITLE,
+  upsertArticleJsonLd,
+} from '../utils/seo';
 import type { ThemeMode } from '../utils/theme';
 import { RichArticleBody } from './RichArticleBody';
+import { ScrollProgressBar } from './ScrollProgressBar';
 
 interface JournalArticlePageProps {
   entry: JournalEntry | null;
@@ -33,12 +39,25 @@ export function JournalArticlePage({
 
   useEffect(() => {
     if (entry) {
-      document.title = `${entry.title} — ${PROFILE.moniker}`;
-    } else if (!isLoading) {
+      applyRouteSeoMeta({
+        pathname: `/journal/${entry.slug}`,
+        title: `${entry.title} — ${PROFILE.moniker}`,
+        description: entry.summary,
+        ogType: 'article',
+      });
+      const cleanupJsonLd = upsertArticleJsonLd(entry);
+      return () => {
+        cleanupJsonLd();
+        document.title = DEFAULT_SITE_TITLE;
+      };
+    }
+    if (!isLoading) {
       document.title = `Article Not Found — ${PROFILE.moniker}`;
     }
+    const cleanupJsonLd = upsertArticleJsonLd(null);
     return () => {
-      document.title = `${PROFILE.moniker} — ${PROFILE.name}`;
+      cleanupJsonLd();
+      document.title = DEFAULT_SITE_TITLE;
     };
   }, [entry, isLoading]);
 
@@ -57,6 +76,7 @@ export function JournalArticlePage({
       className="min-h-screen bg-canvas text-ink transition-colors duration-200"
       data-testid="journal-article-page"
     >
+      <ScrollProgressBar />
       <header className="sticky top-0 z-30 border-b border-hairline bg-canvas/95 backdrop-blur-sm">
         <div className="mx-auto flex h-16 max-w-[920px] items-center justify-between gap-4 px-6 md:px-10">
           <button

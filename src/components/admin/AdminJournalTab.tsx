@@ -73,6 +73,7 @@ export function AdminJournalTab({
   const [content, setContent] = useState('');
   const [externalUrl, setExternalUrl] = useState('');
   const [externalLabel, setExternalLabel] = useState('');
+  const [published, setPublished] = useState(true);
 
   const [formErrors, setFormErrors] = useState<JournalFormErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -157,6 +158,7 @@ export function AdminJournalTab({
       setContent(entry.paragraphs.join('\n\n'));
       setExternalUrl(entry.externalUrl || '');
       setExternalLabel(entry.externalLabel || '');
+      setPublished(entry.published !== false);
     } else {
       setTitle('');
       setTopic('software');
@@ -165,6 +167,7 @@ export function AdminJournalTab({
       setContent('');
       setExternalUrl('');
       setExternalLabel('');
+      setPublished(true);
     }
     setFormErrors({});
     setSubmitError(null);
@@ -239,25 +242,40 @@ export function AdminJournalTab({
       content: content.trim(),
       externalUrl: externalUrl.trim() || undefined,
       externalLabel: externalLabel.trim() || undefined,
+      published,
     };
 
     try {
       if (mode === 'create') {
         const created = await createAdminJournalEntry(payload);
         onItemsChange([created, ...items]);
-        setLastPublishedEntry(created);
+        if (created.published !== false) {
+          setLastPublishedEntry(created);
+        } else {
+          setLastPublishedEntry(null);
+        }
         onNotify({
           type: 'success',
-          message: `Published journal article "${created.title}". Copy its share link below to distribute it.`,
+          message:
+            created.published === false
+              ? `Saved "${created.title}" as a draft. It is hidden from the public Journal until published.`
+              : `Published journal article "${created.title}". Copy its share link below to distribute it.`,
         });
         handleCancelForm();
       } else if (mode === 'edit' && editingEntry) {
         const updated = await updateAdminJournalEntry(editingEntry.id, payload);
         onItemsChange(mergeItemOnUpdate(items, updated));
-        setLastPublishedEntry(updated);
+        if (updated.published !== false) {
+          setLastPublishedEntry(updated);
+        } else if (lastPublishedEntry?.id === updated.id) {
+          setLastPublishedEntry(null);
+        }
         onNotify({
           type: 'success',
-          message: `Updated journal article "${updated.title}". Its share link reflects the latest edits.`,
+          message:
+            updated.published === false
+              ? `Saved "${updated.title}" as a draft.`
+              : `Updated journal article "${updated.title}". Its share link reflects the latest edits.`,
         });
         handleCancelForm();
       }
@@ -608,6 +626,32 @@ export function AdminJournalTab({
               </div>
             </div>
 
+            <label
+              htmlFor="admin-journal-published-toggle"
+              className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-hairline bg-canvas px-4 py-3 transition-colors hover:border-accent/60"
+            >
+              <div>
+                <p className="text-xs font-medium text-ink">
+                  {published
+                    ? 'Published (visible on public site)'
+                    : 'Save as Draft (hidden from visitors)'}
+                </p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">
+                  {published
+                    ? 'Uncheck while writing so the article stays private until ready.'
+                    : 'Drafts remain only inside your admin panel.'}
+                </p>
+              </div>
+              <input
+                id="admin-journal-published-toggle"
+                data-testid="admin-journal-published-toggle"
+                type="checkbox"
+                checked={published}
+                onChange={(e) => setPublished(e.target.checked)}
+                className="h-4 w-4 shrink-0 accent-[#C6A15B]"
+              />
+            </label>
+
             <div className="flex flex-wrap items-center justify-end gap-3 border-t border-hairline pt-4">
               <button
                 type="button"
@@ -629,12 +673,14 @@ export function AdminJournalTab({
                       className="h-3.5 w-3.5 animate-spin"
                       aria-hidden="true"
                     />
-                    <span>Publishing...</span>
+                    <span>{published ? 'Publishing...' : 'Saving draft...'}</span>
                   </>
                 ) : mode === 'edit' ? (
-                  <span>Save Changes</span>
+                  <span>{published ? 'Save Changes' : 'Save Draft'}</span>
                 ) : (
-                  <span>Publish &amp; Generate Link</span>
+                  <span>
+                    {published ? 'Publish & Generate Link' : 'Save as Draft'}
+                  </span>
                 )}
               </button>
             </div>
@@ -703,7 +749,12 @@ export function AdminJournalTab({
         <div>
           <p className="font-mono text-xs text-accent">Journal &amp; Notes</p>
           <h2 className="mt-1 font-display text-xl font-semibold text-ink">
-            Published Articles ({items.length})
+            Journal Articles ({items.length})
+            {items.some((item) => item.published === false) && (
+              <span className="ml-2 font-mono text-xs font-normal text-ink-muted">
+                · {items.filter((item) => item.published === false).length} Draft
+              </span>
+            )}
           </h2>
         </div>
 
@@ -831,12 +882,19 @@ export function AdminJournalTab({
                 className="flex flex-col justify-between gap-4 rounded-xl border border-hairline bg-canvas p-4 lg:flex-row lg:items-center"
               >
                 <div className="min-w-0 flex-1">
-                  <p className="font-mono text-[11px] text-accent">
-                    {entry.topicLabel}
+                  <p className="flex flex-wrap items-center gap-x-1 font-mono text-[11px] text-accent">
+                    <span>{entry.topicLabel}</span>
                     <span className="text-ink-muted">
-                      {' '}
                       · {entry.publishedLabel} · /journal/{entry.slug}
                     </span>
+                    {entry.published === false && (
+                      <span
+                        data-testid={`admin-draft-badge-journal-${entry.id}`}
+                        className="ml-1 inline-flex items-center rounded border border-hairline bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary"
+                      >
+                        Draft
+                      </span>
+                    )}
                   </p>
                   <h3 className="mt-1 truncate font-display text-sm font-semibold text-ink">
                     {entry.title}

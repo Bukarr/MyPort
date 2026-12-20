@@ -1,12 +1,20 @@
-import { ArrowUpRight, Check, Copy, MessageCircle } from 'lucide-react';
+import {
+  ArrowUpRight,
+  Check,
+  Copy,
+  MessageCircle,
+  UserPlus,
+} from 'lucide-react';
 import QRCode from 'qrcode';
 import { useEffect, useState, type FormEvent, type RefObject } from 'react';
 import {
   CONTACT_TOPICS,
-  DIRECT_CHANNELS,
+  DEFAULT_PROFILE_CONTENT,
   PROFILE,
+  type EditableProfileContent,
 } from '../data/portfolioData';
 import { copyTextToClipboard } from '../utils/clipboard';
+import { isSafeContactHref } from '../utils/cmsValidation';
 import {
   buildWhatsAppMessageUrl,
   validateContactForm,
@@ -14,10 +22,12 @@ import {
   type ContactFormInput,
 } from '../utils/portfolio';
 import type { ThemeMode } from '../utils/theme';
+import { downloadVCard } from '../utils/vcard';
 
 interface ContactSectionProps {
   nameInputRef: RefObject<HTMLInputElement | null>;
   theme?: ThemeMode;
+  profileContent?: EditableProfileContent;
 }
 
 const INITIAL_FORM: ContactFormInput = {
@@ -30,6 +40,7 @@ const INITIAL_FORM: ContactFormInput = {
 export function ContactSection({
   nameInputRef,
   theme = 'dark',
+  profileContent = DEFAULT_PROFILE_CONTENT,
 }: ContactSectionProps) {
   const [formData, setFormData] = useState<ContactFormInput>(INITIAL_FORM);
   const [errors, setErrors] = useState<ContactFormErrors>({});
@@ -38,9 +49,13 @@ export function ContactSection({
   );
   const [copiedBrief, setCopiedBrief] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
+  const [savedVcard, setSavedVcard] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
 
-  const whatsappDirectUrl = `https://wa.me/${PROFILE.whatsappNumber}`;
+  const whatsappDirectUrl = `https://wa.me/${profileContent.whatsappNumber}`;
+  const visibleChannels = profileContent.directChannels.filter((ch) =>
+    isSafeContactHref(ch.href)
+  );
 
   useEffect(() => {
     let active = true;
@@ -66,11 +81,17 @@ export function ContactSection({
   }, [theme, whatsappDirectUrl]);
 
   const handleCopyEmail = async () => {
-    const ok = await copyTextToClipboard(PROFILE.email);
+    const ok = await copyTextToClipboard(profileContent.email);
     if (ok) {
       setCopiedEmail(true);
       window.setTimeout(() => setCopiedEmail(false), 2400);
     }
+  };
+
+  const handleSaveContact = () => {
+    downloadVCard(profileContent);
+    setSavedVcard(true);
+    window.setTimeout(() => setSavedVcard(false), 2400);
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -88,7 +109,10 @@ export function ContactSection({
       message: formData.message.trim(),
     };
 
-    const whatsappUrl = buildWhatsAppMessageUrl(PROFILE.whatsappNumber, cleaned);
+    const whatsappUrl = buildWhatsAppMessageUrl(
+      profileContent.whatsappNumber,
+      cleaned
+    );
 
     if (typeof document !== 'undefined') {
       const anchor = document.createElement('a');
@@ -110,7 +134,7 @@ export function ContactSection({
     if (!submittedRecord || typeof navigator === 'undefined' || !navigator.clipboard) {
       return;
     }
-    const formatted = `To: ${PROFILE.email}\nSubject: [${submittedRecord.topic}] Inquiry from ${submittedRecord.name}\nFrom: ${submittedRecord.name} (${submittedRecord.email})\n\n${submittedRecord.message}`;
+    const formatted = `To: ${profileContent.email}\nSubject: [${submittedRecord.topic}] Inquiry from ${submittedRecord.name}\nFrom: ${submittedRecord.name} (${submittedRecord.email})\n\n${submittedRecord.message}`;
     try {
       await navigator.clipboard.writeText(formatted);
       setCopiedBrief(true);
@@ -149,15 +173,26 @@ export function ContactSection({
             <p className="mt-5 text-sm font-normal leading-[1.72] text-ink-secondary">
               Available for full-stack web engineering, graphic design and
               editorial flyers, and technology literacy or STEM education
-              workshops from {PROFILE.location}.
+              workshops from {profileContent.location}.
             </p>
+
+            {profileContent.availabilityEnabled &&
+              profileContent.availabilityText.trim() && (
+                <p className="mt-4 flex items-center gap-2 font-mono text-xs text-accent">
+                  <span
+                    aria-hidden="true"
+                    className="inline-block h-1.5 w-1.5 rounded-full bg-accent"
+                  />
+                  <span>{profileContent.availabilityText}</span>
+                </p>
+              )}
 
             <div className="mt-8 border-t border-hairline pt-6">
               <p className="font-mono text-xs text-ink-muted">
                 Base Location
               </p>
               <p className="mt-1 text-sm font-medium text-ink">
-                {PROFILE.location}
+                {profileContent.location}
               </p>
             </div>
 
@@ -166,10 +201,13 @@ export function ContactSection({
                 Direct Channels
               </h3>
               <ul className="mt-4 space-y-3">
-                {DIRECT_CHANNELS.map((channel) => {
-                  const isEmail = channel.label === 'Email';
+                {visibleChannels.map((channel) => {
+                  const isEmail = channel.label.toLowerCase() === 'email';
                   return (
-                    <li key={channel.label} className="flex items-stretch gap-2">
+                    <li
+                      key={`${channel.label}-${channel.href}`}
+                      className="flex items-stretch gap-2"
+                    >
                       <a
                         href={channel.href}
                         target={
@@ -201,7 +239,7 @@ export function ContactSection({
                           aria-label={
                             copiedEmail
                               ? 'Email address copied'
-                              : `Copy email address ${PROFILE.email}`
+                              : `Copy email address ${profileContent.email}`
                           }
                           className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-hairline bg-surface px-3.5 font-mono text-[11px] text-ink transition-colors duration-150 hover:border-accent hover:text-accent cursor-pointer"
                         >
@@ -230,9 +268,9 @@ export function ContactSection({
             {qrDataUrl && (
               <div
                 data-testid="contact-qr-card"
-                className="mt-6 flex items-center gap-4 rounded-xl border border-hairline bg-surface p-4"
+                className="mt-6 flex flex-col gap-4 rounded-xl border border-hairline bg-surface p-4 sm:flex-row sm:items-center"
               >
-                <div className="shrink-0 overflow-hidden rounded-lg border border-hairline bg-canvas p-1.5">
+                <div className="w-fit shrink-0 overflow-hidden rounded-lg border border-hairline bg-canvas p-1.5">
                   <img
                     src={qrDataUrl}
                     alt={`QR code to message ${PROFILE.moniker} on WhatsApp`}
@@ -241,7 +279,7 @@ export function ContactSection({
                     className="h-[88px] w-[88px] block"
                   />
                 </div>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="font-mono text-[11px] text-accent">
                     Scan to Connect
                   </p>
@@ -250,8 +288,32 @@ export function ContactSection({
                   </p>
                   <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
                     Scan with your phone camera to open a direct chat at{' '}
-                    {PROFILE.whatsappDisplay}.
+                    {profileContent.whatsappDisplay}.
                   </p>
+                  <button
+                    type="button"
+                    data-testid="download-vcard-button"
+                    onClick={handleSaveContact}
+                    className="mt-3 inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-hairline bg-elevated px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent hover:text-accent cursor-pointer"
+                  >
+                    {savedVcard ? (
+                      <>
+                        <Check
+                          className="h-3.5 w-3.5 text-accent"
+                          aria-hidden="true"
+                        />
+                        <span className="text-accent">Contact Saved</span>
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus
+                          className="h-3.5 w-3.5 text-accent"
+                          aria-hidden="true"
+                        />
+                        <span>Save Contact (.vcf)</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               </div>
             )}
@@ -268,7 +330,7 @@ export function ContactSection({
               </h3>
               <p className="mt-2 text-sm font-normal leading-[1.68] text-ink-secondary">
                 Share your goals, timeline, or collaboration context below—your
-                message sends directly to WhatsApp ({PROFILE.whatsappDisplay}).
+                message sends directly to WhatsApp ({profileContent.whatsappDisplay}).
               </p>
 
               {submittedRecord ? (
@@ -283,24 +345,24 @@ export function ContactSection({
                   <p className="mt-3 text-sm leading-relaxed text-ink-secondary">
                     Your inquiry regarding{' '}
                     <span className="text-ink">{submittedRecord.topic}</span>{' '}
-                    has been directed to WhatsApp ({PROFILE.whatsappDisplay}). If
+                    has been directed to WhatsApp ({profileContent.whatsappDisplay}). If
                     WhatsApp did not open automatically, use the button below or{' '}
                     <a
-                      href={`mailto:${PROFILE.email}?subject=${encodeURIComponent(
+                      href={`mailto:${profileContent.email}?subject=${encodeURIComponent(
                         `[${submittedRecord.topic}] Inquiry from ${submittedRecord.name}`
                       )}&body=${encodeURIComponent(
                         `From: ${submittedRecord.name} (${submittedRecord.email})\n\n${submittedRecord.message}`
                       )}`}
                       className="text-accent underline underline-offset-4 hover:text-ink"
                     >
-                      email {PROFILE.email}
+                      email {profileContent.email}
                     </a>
                     .
                   </p>
                   <div className="mt-6 flex flex-wrap items-center gap-3">
                     <a
                       href={buildWhatsAppMessageUrl(
-                        PROFILE.whatsappNumber,
+                        profileContent.whatsappNumber,
                         submittedRecord
                       )}
                       target="_blank"
