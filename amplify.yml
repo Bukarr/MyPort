@@ -1,0 +1,33 @@
+version: 1
+frontend:
+  phases:
+    preBuild:
+      commands:
+        - |
+          if [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]; then
+            . "${NVM_DIR:-$HOME/.nvm}/nvm.sh"
+          fi
+          if command -v nvm >/dev/null 2>&1; then
+            nvm install 22
+            nvm use 22
+          fi
+        - |
+          if ! command -v bun >/dev/null 2>&1; then
+            curl -fsSL https://bun.sh/install | bash
+          fi
+        - export PATH="$HOME/.bun/bin:$PATH"
+        - node --version
+        - bun --version
+        - bun install --frozen-lockfile
+    build:
+      commands:
+        - export PATH="$HOME/.bun/bin:$PATH"
+        - bun run lint
+        - bun run build
+  artifacts:
+    baseDirectory: dist
+    files:
+      - '**/*'
+  cache:
+    paths:
+      - node_modules/**/*
