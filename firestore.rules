@@ -52,22 +52,15 @@ service cloud.firestore {
       return value is list && value.size() <= maxSize && (value.size() == 0 || value[0] is string);
     }
 
-    // O(1) prefix validation avoids regex cost on large base64 WebP/JPEG data URLs.
+    // Prefix validation using RE2 .matches() (Firestore Rules does not support string slicing [start:end]).
     function isValidImageString(value) {
-      return value is string && value.size() >= 8 && value.size() <= 750000 && (
-        value[0:11] == 'data:image/' ||
-        value[0:8] == 'https://' ||
-        value[0:7] == 'http://' ||
-        value[0:8] == 'media://'
-      );
+      return value is string && value.size() >= 8 && value.size() <= 750000 &&
+        value.matches('^(data:image/|https://|http://|media://).*');
     }
 
     function isValidRawImageDataOrUrl(value) {
-      return value is string && value.size() >= 8 && value.size() <= 750000 && (
-        value[0:11] == 'data:image/' ||
-        value[0:8] == 'https://' ||
-        value[0:7] == 'http://'
-      );
+      return value is string && value.size() >= 8 && value.size() <= 750000 &&
+        value.matches('^(data:image/|https://|http://).*');
     }
 
     function isValidExternalUrl(data, key, maxLen) {
@@ -75,8 +68,7 @@ service cloud.firestore {
         data[key] is string &&
         data[key].size() <= maxLen && (
           data[key].size() == 0 ||
-          data[key][0:8] == 'https://' ||
-          data[key][0:7] == 'http://'
+          data[key].matches('^https?://.*')
         )
       );
     }
