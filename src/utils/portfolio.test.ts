@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { serverTimestamp, Timestamp } from 'firebase/firestore';
 import {
   ABOUT_JOURNEY,
   DEFAULT_PROFILE_CONTENT,
@@ -896,18 +897,23 @@ test('Firestore helpers chunk CV data safely, strip undefined deeply, and saniti
   assert.equal(joinStringChunks(chunks), sample);
   assert.deepEqual(splitStringIntoChunks('', 10), []);
 
+  const sentinel = serverTimestamp();
+  const createdTs = Timestamp.now();
   const cleaned = stripUndefinedDeep({
     title: 'Hello',
     optional: undefined,
     nested: { keep: 1, drop: undefined },
     list: [{ a: 1, b: undefined }],
+    serverCreatedAt: createdTs,
+    serverUpdatedAt: sentinel,
   });
-  assert.deepEqual(cleaned, {
-    title: 'Hello',
-    nested: { keep: 1 },
-    list: [{ a: 1 }],
-  });
+  assert.equal(cleaned.title, 'Hello');
+  assert.deepEqual(cleaned.nested, { keep: 1 });
+  assert.deepEqual(cleaned.list, [{ a: 1 }]);
   assert.equal('optional' in cleaned, false);
+  assert.equal(cleaned.serverCreatedAt, createdTs);
+  assert.equal(cleaned.serverUpdatedAt, sentinel);
+  assert.ok(cleaned.serverCreatedAt instanceof Timestamp);
 
   assert.equal(sanitizeFirestoreId('proj/123 test!'), 'proj-123-test-');
   assert.ok(sanitizeFirestoreId('a'.repeat(200)).length <= 120);
