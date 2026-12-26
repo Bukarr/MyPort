@@ -1,0 +1,241 @@
+{
+  "entities": {
+    "DesignPiece": {
+      "title": "GraphicDesignPiece",
+      "description": "A graphic design portfolio item displayed in the public gallery when published.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 4, "maxLength": 400 },
+        "categoryLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "format": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "imageUrl": { "type": "string", "minLength": 1, "maxLength": 750000 },
+        "imageAlt": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "byteSize": { "type": "number" },
+        "published": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "description", "categoryLabel", "format", "imageUrl", "imageAlt", "published", "createdAt", "updatedAt", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "CertificateItem": {
+      "title": "CertificateItem",
+      "description": "A certification, award, or teaching credential displayed when published.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "issuer": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "issueDate": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "kind": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "detail": { "type": "string", "maxLength": 600 },
+        "credentialUrl": { "type": "string", "maxLength": 500 },
+        "imageUrl": { "type": "string", "minLength": 1, "maxLength": 750000 },
+        "imageAlt": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "format": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "byteSize": { "type": "number" },
+        "published": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "issuer", "issueDate", "kind", "detail", "imageUrl", "imageAlt", "format", "published", "createdAt", "updatedAt", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "TechProject": {
+      "title": "TechProjectItem",
+      "description": "A technical project case study whose large screenshot bytes live in the media collection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 140, "pattern": "^[a-z0-9\\-]+$" },
+        "index": { "type": "string", "maxLength": 12 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "tagline": { "type": "string", "maxLength": 240 },
+        "categoryLabel": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "maxLength": 160 },
+        "overview": { "type": "string", "maxLength": 4000 },
+        "architectureNote": { "type": "string", "maxLength": 2000 },
+        "technologies": { "type": "array", "description": "Up to 30 technology tags" },
+        "highlights": { "type": "array", "description": "Up to 20 highlight items" },
+        "diagramVariant": { "type": "string", "enum": ["systems-blueprint", "typography-grid", "curriculum-architecture"] },
+        "images": { "type": "array", "description": "Up to 12 image metadata entries referencing media://{id} or https URLs" },
+        "liveUrl": { "type": "string", "maxLength": 500 },
+        "repoUrl": { "type": "string", "maxLength": 500 },
+        "published": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "slug", "index", "title", "tagline", "categoryLabel", "role", "overview", "architectureNote", "technologies", "highlights", "diagramVariant", "images", "published", "createdAt", "updatedAt", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Stored project screenshot image data URL kept outside the parent project document to stay well under the 1 MiB document cap.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dataUrl": { "type": "string", "minLength": 1, "maxLength": 750000 },
+        "byteSize": { "type": "number" },
+        "format": { "type": "string", "maxLength": 60 },
+        "published": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "projectId", "dataUrl", "published", "updatedAt", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "JournalEntry": {
+      "title": "JournalEntry",
+      "description": "A journal article or note managed in the /admin CMS.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-z0-9\\-]+$" },
+        "topic": { "type": "string", "enum": ["education", "software", "ai", "cloud"] },
+        "topicLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "publishedLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "summary": { "type": "string", "minLength": 4, "maxLength": 600 },
+        "paragraphs": { "type": "array", "description": "Up to 100 rich text paragraph blocks" },
+        "externalUrl": { "type": "string", "maxLength": 500 },
+        "externalLabel": { "type": "string", "maxLength": 120 },
+        "published": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "slug", "topic", "topicLabel", "publishedLabel", "title", "summary", "paragraphs", "published", "createdAt", "updatedAt", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "DisplayPictureSetting": {
+      "title": "DisplayPictureItem",
+      "description": "Hero display picture singleton stored at settings/displayPicture.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["hero-display-picture"] },
+        "imageUrl": { "type": "string", "minLength": 1, "maxLength": 750000 },
+        "imageAlt": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "caption": { "type": "string", "maxLength": 240 },
+        "format": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "byteSize": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "imageUrl", "imageAlt", "format", "updatedAt", "serverUpdatedAt"]
+    },
+    "CustomCvSetting": {
+      "title": "CustomCvMetadata",
+      "description": "Custom PDF CV metadata stored at settings/customCv; binary base64 chunks live in cvChunks.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["custom-cv"] },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "byteSize": { "type": "number" },
+        "chunkCount": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fileName", "byteSize", "chunkCount", "updatedAt", "serverUpdatedAt"]
+    },
+    "CvChunk": {
+      "title": "CvChunk",
+      "description": "Chunked base64 slice of the custom PDF CV (<= 600 KB per doc).",
+      "type": "object",
+      "properties": {
+        "index": { "type": "number" },
+        "data": { "type": "string", "minLength": 1, "maxLength": 600000 },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["index", "data", "updatedAt", "serverUpdatedAt"]
+    },
+    "ProfileContentSetting": {
+      "title": "EditableProfileContent",
+      "description": "Editable public portfolio profile, bio, tech stack, experience, and contact channels stored at settings/profileContent.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["profile-content"] },
+        "availabilityEnabled": { "type": "boolean" },
+        "availabilityText": { "type": "string", "maxLength": 120 },
+        "location": { "type": "string", "maxLength": 120 },
+        "headline": { "type": "string", "maxLength": 260 },
+        "heroDescription": { "type": "string", "maxLength": 600 },
+        "originQuote": { "type": "string", "maxLength": 500 },
+        "aboutParagraphs": { "type": "array", "description": "Up to 12 bio paragraphs" },
+        "techStack": { "type": "array", "description": "Up to 30 stack tags" },
+        "growingInterests": { "type": "array", "description": "Up to 10 interest entries" },
+        "education": { "type": "array", "description": "Up to 10 education entries" },
+        "affiliations": { "type": "array", "description": "Up to 20 affiliations" },
+        "experience": { "type": "array", "description": "Up to 30 experience entries" },
+        "email": { "type": "string", "maxLength": 160 },
+        "whatsappNumber": { "type": "string", "maxLength": 30 },
+        "whatsappDisplay": { "type": "string", "maxLength": 40 },
+        "directChannels": { "type": "array", "description": "Up to 15 direct contact channels" },
+        "updatedAt": { "type": "string", "maxLength": 40 },
+        "serverUpdatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "availabilityEnabled", "availabilityText", "location", "headline", "heroDescription", "originQuote", "aboutParagraphs", "techStack", "growingInterests", "education", "affiliations", "experience", "email", "whatsappNumber", "whatsappDisplay", "directChannels", "updatedAt", "serverUpdatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator UID registry managed by admins only.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "serverCreatedAt"]
+    }
+  },
+  "firestore": {
+    "/designs/{designId}": {
+      "schema": { "$ref": "#/entities/DesignPiece" },
+      "description": "Graphic design portfolio pieces. Published items are publicly readable; all writes and draft reads require verified admin auth."
+    },
+    "/certificates/{certificateId}": {
+      "schema": { "$ref": "#/entities/CertificateItem" },
+      "description": "Certificates and credentials. Published items are publicly readable; all writes and draft reads require verified admin auth."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/TechProject" },
+      "description": "Technical project metadata. Published items are publicly readable; all writes and draft reads require verified admin auth."
+    },
+    "/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Compressed project image payloads referenced from projects. Public read allowed only when published == true."
+    },
+    "/journal/{entryId}": {
+      "schema": { "$ref": "#/entities/JournalEntry" },
+      "description": "Journal CMS articles. Published items are publicly readable; all writes and draft reads require verified admin auth."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/ProfileContentSetting" },
+      "description": "Portfolio singleton documents (displayPicture, profileContent, customCv). Exact singleton get is public; list and writes require verified admin auth."
+    },
+    "/cvChunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/CvChunk" },
+      "description": "Chunked PDF CV slices (cv_chunk_0..N). Public get for download; list and writes require verified admin auth."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin UID registry. Strictly admin-only read/write."
+    }
+  }
+}

@@ -84,38 +84,96 @@ export async function optimizeDesignImage(
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, width, height);
 
-    let candidateDataUrl = canvas.toDataURL('image/webp', 0.88);
-    let candidateMime = 'image/webp';
-    if (!candidateDataUrl.startsWith('data:image/webp')) {
-      candidateDataUrl = canvas.toDataURL('image/jpeg', 0.88);
-      candidateMime = 'image/jpeg';
-    }
+    const MAX_CLOUD_DATA_URL_CHARS = 700_000;
 
-    let finalDataUrl = candidateDataUrl;
-    let finalMime = candidateMime;
-    let finalByteSize = estimateDataUrlBytes(candidateDataUrl);
-
-    // If the original file didn't need resizing and is already smaller or very compact, keep original crisp bytes
-    if (!wasResized && file.size <= 250 * 1024 && file.size <= finalByteSize) {
-      const originalDataUrl = await fileToDataUrl(file);
-      finalDataUrl = originalDataUrl;
-      finalMime = file.type;
-      finalByteSize = file.size;
-    }
-
-    // If still above upload limit, step down WebP quality gently once
-    if (finalByteSize > MAX_OPTIMIZED_IMAGE_BYTES) {
-      const tighterUrl = canvas.toDataURL('image/webp', 0.78);
-      const tighterBytes = estimateDataUrlBytes(tighterUrl);
-      if (tighterUrl.startsWith('data:image/webp') && tighterBytes <= MAX_OPTIMIZED_IMAGE_BYTES) {
-        finalDataUrl = tighterUrl;
-        finalMime = 'image/webp';
-        finalByteSize = tighterBytes;
-      } else {
-        throw new Error(
-          'Optimized image is still over 5 MB. Please upload a smaller image file.'
-        );
+    const encodeAtQuality = (
+      sourceCanvas: HTMLCanvasElement,
+      quality: number
+    ): { dataUrl: string; mime: string } => {
+      const webpUrl = sourceCanvas.toDataURL('image/webp', quality);
+      if (webpUrl.startsWith('data:image/webp')) {
+        return { dataUrl: webpUrl, mime: 'image/webp' };
       }
+      return {
+        dataUrl: sourceCanvas.toDataURL('image/jpeg', quality),
+        mime: 'image/jpeg',
+      };
+    };
+
+    let finalWidth = width;
+    let finalHeight = height;
+    let { dataUrl: finalDataUrl, mime: finalMime } = encodeAtQuality(canvas, 0.85);
+    let finalByteSize = estimateDataUrlBytes(finalDataUrl);
+
+    // If the original file didn't need resizing and is already compact and cloud-safe, preserve original bytes
+    if (!wasResized && file.size <= 220 * 1024) {
+      const originalDataUrl = await fileToDataUrl(file);
+      if (
+        originalDataUrl.length <= MAX_CLOUD_DATA_URL_CHARS &&
+        originalDataUrl.length <= finalDataUrl.length
+      ) {
+        finalDataUrl = originalDataUrl;
+        finalMime = file.type;
+        finalByteSize = file.size;
+      }
+    }
+
+    // Step down WebP/JPEG quality gently if needed to stay safely below Firestore's 1 MiB doc cap
+    if (finalDataUrl.length > MAX_CLOUD_DATA_URL_CHARS) {
+      const qualitySteps = [0.76, 0.66, 0.56, 0.46];
+      for (const q of qualitySteps) {
+        const candidate = encodeAtQuality(canvas, q);
+        if (candidate.dataUrl.length <= MAX_CLOUD_DATA_URL_CHARS) {
+          finalDataUrl = candidate.dataUrl;
+          finalMime = candidate.mime;
+          finalByteSize = estimateDataUrlBytes(candidate.dataUrl);
+          break;
+        }
+      }
+    }
+
+    // If still above cloud limit (e.g., very noisy high-res photo), step down dimensions gracefully
+    if (finalDataUrl.length > MAX_CLOUD_DATA_URL_CHARS) {
+      const edgeSteps = [1280, 1024, 840, 680];
+      for (const edge of edgeSteps) {
+        const dims = computeTargetDimensions(naturalWidth, naturalHeight, edge);
+        const scaledCanvas = document.createElement('canvas');
+        scaledCanvas.width = dims.width;
+        scaledCanvas.height = dims.height;
+        const scaledCtx = scaledCanvas.getContext('2d');
+        if (!scaledCtx) continue;
+        scaledCtx.imageSmoothingEnabled = true;
+        scaledCtx.imageSmoothingQuality = 'high';
+        scaledCtx.drawImage(img, 0, 0, dims.width, dims.height);
+
+        const candidate = encodeAtQuality(scaledCanvas, 0.72);
+        if (candidate.dataUrl.length <= MAX_CLOUD_DATA_URL_CHARS) {
+          finalDataUrl = candidate.dataUrl;
+          finalMime = candidate.mime;
+          finalByteSize = estimateDataUrlBytes(candidate.dataUrl);
+          finalWidth = dims.width;
+          finalHeight = dims.height;
+          break;
+        }
+        const tighter = encodeAtQuality(scaledCanvas, 0.55);
+        if (tighter.dataUrl.length <= MAX_CLOUD_DATA_URL_CHARS) {
+          finalDataUrl = tighter.dataUrl;
+          finalMime = tighter.mime;
+          finalByteSize = estimateDataUrlBytes(tighter.dataUrl);
+          finalWidth = dims.width;
+          finalHeight = dims.height;
+          break;
+        }
+      }
+    }
+
+    if (
+      finalByteSize > MAX_OPTIMIZED_IMAGE_BYTES ||
+      finalDataUrl.length > MAX_CLOUD_DATA_URL_CHARS
+    ) {
+      throw new Error(
+        'Image could not be compressed to fit cloud storage limits. Please upload a smaller image file.'
+      );
     }
 
     const extLabel =
@@ -128,11 +186,11 @@ export async function optimizeDesignImage(
     return {
       dataUrl: finalDataUrl,
       mimeType: finalMime,
-      width,
-      height,
+      width: finalWidth,
+      height: finalHeight,
       byteSize: finalByteSize,
       originalByteSize: file.size,
-      formatLabel: `${extLabel} · ${width}×${height}`,
+      formatLabel: `${extLabel} · ${finalWidth}×${finalHeight}`,
     };
   } finally {
     URL.revokeObjectURL(objectUrl);

@@ -1,3 +1,19 @@
+import { signInWithPopup, signOut } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  type QueryConstraint,
+} from 'firebase/firestore';
 import {
   DEFAULT_PROFILE_CONTENT,
   JOURNAL_TOPIC_OPTIONS,
@@ -13,6 +29,16 @@ import {
   type TechProjectImage,
   type TechProjectItem,
 } from '../data/portfolioData';
+import {
+  ADMIN_EMAIL_DISPLAY,
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  isAuthorizedAdminUser,
+  OperationType,
+  waitForAuthReady,
+} from '../lib/firebase';
 import {
   isValidOptionalHttpUrl,
   isValidPdfDataUrl,
@@ -32,6 +58,20 @@ export interface AdminSessionState {
   authenticated: boolean;
   needsSetup: boolean;
   adminEmail: string;
+  isUnauthorized?: boolean;
+  signedInEmail?: string | null;
+  uid?: string | null;
+}
+
+export interface LegacyLocalCounts {
+  designs: number;
+  certificates: number;
+  projects: number;
+  journal: number;
+  hasDisplayPicture: boolean;
+  hasCustomCv: boolean;
+  hasProfileContent: boolean;
+  total: number;
 }
 
 export interface SaveDesignPayload {
@@ -156,6 +196,10 @@ const PBKDF2_ITERATIONS = 100_000;
 const DISPLAY_PICTURE_ID = 'hero-display-picture' as const;
 const CUSTOM_CV_ID = 'custom-cv' as const;
 const PROFILE_CONTENT_ID = 'profile-content' as const;
+const FIRESTORE_LIST_LIMIT = 50;
+export const CV_CHUNK_SIZE = 500_000;
+const MAX_CV_CHUNKS = 12;
+const MEDIA_REF_PREFIX = 'media://';
 
 const memoryStores: Record<CmsStoreName, unknown[]> = {
   designs: [],
@@ -168,6 +212,93 @@ let memoryLocalEdits: Partial<Record<LocalEditKey, boolean>> = {};
 let memoryPasscodeRecord: StoredPasscodeRecord | null = null;
 let memorySessionUnlocked = false;
 let cachedStaticSnapshot: PortfolioBackupSnapshot | null | undefined = undefined;
+
+export function splitStringIntoChunks(
+  input: string,
+  chunkSize = CV_CHUNK_SIZE
+): string[] {
+  if (!input) return [];
+  const safeSize = Math.max(1, Math.floor(chunkSize));
+  const chunks: string[] = [];
+  for (let i = 0; i < input.length; i += safeSize) {
+    chunks.push(input.slice(i, i + safeSize));
+  }
+  return chunks;
+}
+
+export function joinStringChunks(chunks: string[]): string {
+  return chunks.join('');
+}
+
+export function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((entry) => stripUndefinedDeep(entry)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      if (val !== undefined) {
+        out[key] = stripUndefinedDeep(val);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
+export function sanitizeFirestoreId(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 120);
+  return cleaned || `item-${Date.now()}`;
+}
+
+function buildMediaId(projectId: string, imageId: string): string {
+  return sanitizeFirestoreId(`${projectId}_${imageId}`);
+}
+
+function getMediaIdFromUrl(url: string | undefined): string | null {
+  if (!url || !url.startsWith(MEDIA_REF_PREFIX)) return null;
+  const id = url.slice(MEDIA_REF_PREFIX.length).trim();
+  return id ? id : null;
+}
+
+function sortCmsRecords<T extends { createdAt?: string; sortOrder?: number }>(
+  list: T[]
+): T[] {
+  return [...list].sort((a, b) => {
+    const aHasOrder = typeof a.sortOrder === 'number';
+    const bHasOrder = typeof b.sortOrder === 'number';
+    if (aHasOrder && bHasOrder) {
+      return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+    }
+    if (aHasOrder) return -1;
+    if (bHasOrder) return 1;
+    return String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''));
+  });
+}
+
+function stripServerTimestamps<T extends Record<string, unknown>>(
+  data: T
+): Omit<T, 'serverCreatedAt' | 'serverUpdatedAt'> {
+  const copy = { ...data };
+  delete copy.serverCreatedAt;
+  delete copy.serverUpdatedAt;
+  return copy;
+}
+
+function isFirestoreQuotaOrSizeError(err: unknown): Error {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (msg.includes('exceeds the maximum allowed size')) {
+    return new Error(
+      'This upload is too large for a single cloud record. Please compress or choose a smaller file.'
+    );
+  }
+  if (msg.includes('Quota exceeded')) {
+    return new Error(
+      'Daily Firestore free-tier quota exceeded. Quota resets at midnight Pacific time.'
+    );
+  }
+  return err instanceof Error ? err : new Error(msg);
+}
 let inflightSnapshotPromise: Promise<PortfolioBackupSnapshot | null> | null =
   null;
 
@@ -1184,42 +1315,372 @@ async function removeSettingRecord(id: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Public Portfolio Fetchers (IndexedDB override -> static snapshot fallback)
+// Firestore Helpers (Auth-gated admin mutations & draft-safe public reads)
+// ---------------------------------------------------------------------------
+async function canReadDrafts(): Promise<boolean> {
+  await waitForAuthReady();
+  return isAuthorizedAdminUser(auth.currentUser);
+}
+
+async function requireCloudAdmin(): Promise<void> {
+  const user = auth.currentUser ?? (await waitForAuthReady());
+  if (!user) {
+    throw new Error('Please sign in with your authorized Google account.');
+  }
+  const allowed = await isAuthorizedAdminUser(user);
+  if (!allowed) {
+    throw new Error(
+      `Account ${user.email ?? 'unknown'} is not authorized for admin edits.`
+    );
+  }
+}
+
+async function readCloudCollection<
+  T extends { id: string; createdAt?: string; sortOrder?: number },
+>(collectionName: string, includeDrafts: boolean): Promise<T[]> {
+  try {
+    const constraints: QueryConstraint[] = [];
+    if (!includeDrafts) {
+      constraints.push(where('published', '==', true));
+    }
+    constraints.push(limit(FIRESTORE_LIST_LIMIT));
+    const q = query(collection(db, collectionName), ...constraints);
+    const snap = await getDocs(q);
+    const items = snap.docs.map((d) =>
+      stripServerTimestamps({ ...(d.data() as Record<string, unknown>), id: d.id })
+    ) as unknown as T[];
+    return sortCmsRecords(items);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, collectionName);
+  }
+}
+
+async function readProjectMediaUrl(mediaId: string): Promise<string | null> {
+  const path = `media/${mediaId}`;
+  try {
+    const snap = await getDoc(doc(db, 'media', mediaId));
+    if (!snap.exists()) return null;
+    const data = snap.data() as { dataUrl?: unknown };
+    return typeof data.dataUrl === 'string' ? data.dataUrl : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+async function hydrateProjectImagesFromCloud(
+  projects: TechProjectItem[]
+): Promise<TechProjectItem[]> {
+  const mediaCache = new Map<string, string | null>();
+  const neededIds = new Set<string>();
+  for (const project of projects) {
+    for (const img of project.images ?? []) {
+      const mediaId = getMediaIdFromUrl(img.imageUrl);
+      if (mediaId) neededIds.add(mediaId);
+    }
+  }
+  await Promise.all(
+    [...neededIds].map(async (mediaId) => {
+      const dataUrl = await readProjectMediaUrl(mediaId);
+      mediaCache.set(mediaId, dataUrl);
+    })
+  );
+  return projects.map((project) => ({
+    ...project,
+    images: (project.images ?? []).map((img) => {
+      const mediaId = getMediaIdFromUrl(img.imageUrl);
+      if (!mediaId) return img;
+      const resolved = mediaCache.get(mediaId);
+      return resolved ? { ...img, imageUrl: resolved } : img;
+    }),
+  }));
+}
+
+async function persistProjectWithMedia(
+  project: TechProjectItem,
+  isCreate: boolean,
+  previousImages: TechProjectImage[] = []
+): Promise<void> {
+  const projectId = sanitizeFirestoreId(project.id);
+  const nowIso = new Date().toISOString();
+  const published = Boolean(project.published);
+
+  const nextMediaIds = new Set<string>();
+  const storedImages: TechProjectImage[] = [];
+
+  for (const img of project.images ?? []) {
+    const imageId = sanitizeFirestoreId(img.id);
+    if (img.imageUrl.startsWith('data:image/')) {
+      const mediaId = buildMediaId(projectId, imageId);
+      nextMediaIds.add(mediaId);
+      const mediaPath = `media/${mediaId}`;
+      const mediaRef = doc(db, 'media', mediaId);
+      try {
+        const existingMedia = await getDoc(mediaRef);
+        const mediaPayload = stripUndefinedDeep({
+          id: mediaId,
+          projectId,
+          dataUrl: img.imageUrl,
+          byteSize: img.byteSize,
+          format: img.format,
+          published,
+          updatedAt: nowIso,
+          serverCreatedAt: existingMedia.exists()
+            ? existingMedia.data().serverCreatedAt
+            : serverTimestamp(),
+          serverUpdatedAt: serverTimestamp(),
+        });
+        await setDoc(mediaRef, mediaPayload);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, mediaPath);
+      }
+      storedImages.push(
+        stripUndefinedDeep({
+          ...img,
+          id: imageId,
+          imageUrl: `${MEDIA_REF_PREFIX}${mediaId}`,
+        })
+      );
+    } else {
+      const existingMediaId = getMediaIdFromUrl(img.imageUrl);
+      if (existingMediaId) {
+        nextMediaIds.add(existingMediaId);
+      }
+      storedImages.push(
+        stripUndefinedDeep({
+          ...img,
+          id: imageId,
+        })
+      );
+    }
+  }
+
+  // Delete orphaned media docs from removed images
+  for (const prev of previousImages) {
+    const prevMediaId = buildMediaId(projectId, sanitizeFirestoreId(prev.id));
+    if (!nextMediaIds.has(prevMediaId)) {
+      try {
+        await deleteDoc(doc(db, 'media', prevMediaId));
+      } catch {
+        // Ignore cleanup failure for non-existent media doc
+      }
+    }
+  }
+
+  const projectRef = doc(db, 'projects', projectId);
+  const projectPath = `projects/${projectId}`;
+  try {
+    const existingDoc = isCreate ? null : await getDoc(projectRef);
+    const payload = stripUndefinedDeep({
+      ...project,
+      id: projectId,
+      images: storedImages,
+      published,
+      serverCreatedAt:
+        existingDoc && existingDoc.exists()
+          ? existingDoc.data().serverCreatedAt
+          : serverTimestamp(),
+      serverUpdatedAt: serverTimestamp(),
+    });
+    if (existingDoc && existingDoc.exists()) {
+      const updatePayload: Record<string, unknown> = { ...payload };
+      delete updatePayload.id;
+      delete updatePayload.createdAt;
+      delete updatePayload.serverCreatedAt;
+      await updateDoc(projectRef, updatePayload);
+    } else {
+      await setDoc(projectRef, payload);
+    }
+  } catch (error) {
+    handleFirestoreError(
+      isFirestoreQuotaOrSizeError(error),
+      isCreate ? OperationType.CREATE : OperationType.UPDATE,
+      projectPath
+    );
+  }
+}
+
+async function deleteProjectMediaDocs(project: TechProjectItem): Promise<void> {
+  const projectId = sanitizeFirestoreId(project.id);
+  for (const img of project.images ?? []) {
+    const mediaId =
+      getMediaIdFromUrl(img.imageUrl) ??
+      buildMediaId(projectId, sanitizeFirestoreId(img.id));
+    try {
+      await deleteDoc(doc(db, 'media', mediaId));
+    } catch {
+      // Ignore missing media doc during cleanup
+    }
+  }
+}
+
+async function persistSequentialOrder(
+  collectionName: string,
+  orderedIds: string[]
+): Promise<void> {
+  const batch = writeBatch(db);
+  const nowIso = new Date().toISOString();
+  orderedIds.forEach((id, idx) => {
+    batch.update(doc(db, collectionName, id), {
+      sortOrder: idx,
+      updatedAt: nowIso,
+      serverUpdatedAt: serverTimestamp(),
+    });
+  });
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, collectionName);
+  }
+}
+
+async function readSettingDoc<T>(docId: string): Promise<T | null> {
+  const path = `settings/${docId}`;
+  try {
+    const snap = await getDoc(doc(db, 'settings', docId));
+    if (!snap.exists()) return null;
+    return stripServerTimestamps(
+      snap.data() as Record<string, unknown>
+    ) as unknown as T;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+async function writeDisplayPictureToCloud(
+  next: DisplayPictureItem
+): Promise<void> {
+  const path = 'settings/displayPicture';
+  try {
+    await setDoc(
+      doc(db, 'settings', 'displayPicture'),
+      stripUndefinedDeep({
+        ...next,
+        id: DISPLAY_PICTURE_ID,
+        serverUpdatedAt: serverTimestamp(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(
+      isFirestoreQuotaOrSizeError(error),
+      OperationType.WRITE,
+      path
+    );
+  }
+}
+
+async function writeProfileContentToCloud(
+  next: EditableProfileContent
+): Promise<void> {
+  const path = 'settings/profileContent';
+  try {
+    await setDoc(
+      doc(db, 'settings', 'profileContent'),
+      stripUndefinedDeep({
+        ...next,
+        id: PROFILE_CONTENT_ID,
+        serverUpdatedAt: serverTimestamp(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(
+      isFirestoreQuotaOrSizeError(error),
+      OperationType.WRITE,
+      path
+    );
+  }
+}
+
+async function writeCustomCvToCloud(item: CustomCvItem): Promise<void> {
+  const chunks = splitStringIntoChunks(item.dataUrl, CV_CHUNK_SIZE);
+  if (chunks.length === 0 || chunks.length > MAX_CV_CHUNKS) {
+    throw new Error('Custom CV PDF exceeds the maximum allowed cloud size (4 MB).');
+  }
+
+  const prevMeta = await readSettingDoc<{ chunkCount?: number }>('customCv');
+  const prevCount =
+    typeof prevMeta?.chunkCount === 'number' ? prevMeta.chunkCount : 0;
+
+  try {
+    const batch = writeBatch(db);
+    chunks.forEach((chunkData, index) => {
+      batch.set(doc(db, 'cvChunks', `cv_chunk_${index}`), {
+        index,
+        data: chunkData,
+        updatedAt: item.updatedAt,
+        serverUpdatedAt: serverTimestamp(),
+      });
+    });
+    for (let i = chunks.length; i < prevCount; i += 1) {
+      batch.delete(doc(db, 'cvChunks', `cv_chunk_${i}`));
+    }
+    batch.set(doc(db, 'settings', 'customCv'), {
+      id: CUSTOM_CV_ID,
+      fileName: item.fileName,
+      byteSize: item.byteSize,
+      chunkCount: chunks.length,
+      updatedAt: item.updatedAt,
+      serverUpdatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      isFirestoreQuotaOrSizeError(error),
+      OperationType.WRITE,
+      'settings/customCv'
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Public Portfolio Fetchers (Firestore Cloud -> Static Snapshot fallback)
 // ---------------------------------------------------------------------------
 export async function fetchDesigns(): Promise<GraphicDesignPiece[]> {
-  const local = await readStoreItems<GraphicDesignPiece>('designs');
-  if (local.length > 0 || hasLocalEdit('designs')) {
-    return local;
-  }
+  const includeDrafts = await canReadDrafts();
+  const cloud = await readCloudCollection<GraphicDesignPiece>(
+    'designs',
+    includeDrafts
+  );
+  if (cloud.length > 0) return cloud;
   const snapshot = await loadStaticSnapshot();
   return snapshot?.designs ?? [];
 }
 
 export async function fetchCertificates(): Promise<CertificateItem[]> {
-  const local = await readStoreItems<CertificateItem>('certificates');
-  if (local.length > 0 || hasLocalEdit('certificates')) {
-    return local;
-  }
+  const includeDrafts = await canReadDrafts();
+  const cloud = await readCloudCollection<CertificateItem>(
+    'certificates',
+    includeDrafts
+  );
+  if (cloud.length > 0) return cloud;
   const snapshot = await loadStaticSnapshot();
   return snapshot?.certificates ?? [];
 }
 
 export async function fetchProjects(): Promise<TechProjectItem[]> {
-  const local = await readStoreItems<TechProjectItem>('projects');
-  if (local.length > 0 || hasLocalEdit('projects')) {
-    return reindexProjects(local);
+  const includeDrafts = await canReadDrafts();
+  const cloud = await readCloudCollection<TechProjectItem>(
+    'projects',
+    includeDrafts
+  );
+  if (cloud.length > 0) {
+    const hydrated = await hydrateProjectImagesFromCloud(cloud);
+    return reindexProjects(hydrated);
   }
   const snapshot = await loadStaticSnapshot();
   return reindexProjects(snapshot?.projects ?? []);
 }
 
 export async function fetchJournalEntries(): Promise<JournalEntry[]> {
-  const local = await readStoreItems<JournalEntry>('journal');
-  if (local.length > 0 || hasLocalEdit('journal')) {
-    const hasExplicitOrder = local.some(
+  const includeDrafts = await canReadDrafts();
+  const cloud = await readCloudCollection<JournalEntry>(
+    'journal',
+    includeDrafts
+  );
+  if (cloud.length > 0) {
+    const hasExplicitOrder = cloud.some(
       (item) => typeof item.sortOrder === 'number'
     );
-    return hasExplicitOrder ? local : [...local].reverse();
+    return hasExplicitOrder ? cloud : [...cloud].reverse();
   }
   const snapshot = await loadStaticSnapshot();
   const snapJournal = snapshot?.journal ?? [];
@@ -1230,11 +1691,11 @@ export async function fetchJournalEntries(): Promise<JournalEntry[]> {
 }
 
 export async function fetchDisplayPicture(): Promise<DisplayPictureItem | null> {
-  const local = await readSettingRecord<DisplayPictureItem>(DISPLAY_PICTURE_ID);
-  if (local || hasLocalEdit('displayPicture')) {
-    writeDisplayPictureHint(Boolean(local?.imageUrl));
-    writeCachedDisplayPicture(local);
-    return local;
+  const cloud = await readSettingDoc<DisplayPictureItem>('displayPicture');
+  if (cloud && cloud.imageUrl) {
+    writeDisplayPictureHint(true);
+    writeCachedDisplayPicture(cloud);
+    return cloud;
   }
   const snapshot = await loadStaticSnapshot();
   const snapDp = snapshot?.displayPicture ?? null;
@@ -1244,27 +1705,49 @@ export async function fetchDisplayPicture(): Promise<DisplayPictureItem | null> 
 }
 
 export async function fetchCustomCv(): Promise<CustomCvItem | null> {
-  const local = await readSettingRecord<CustomCvItem>(CUSTOM_CV_ID);
-  if (local || hasLocalEdit('customCv')) {
-    return local;
+  const meta = await readSettingDoc<{
+    id: 'custom-cv';
+    fileName: string;
+    byteSize: number;
+    chunkCount: number;
+    updatedAt: string;
+  }>('customCv');
+  if (meta && meta.chunkCount > 0) {
+    const chunkPromises = Array.from({ length: meta.chunkCount }, (_, idx) =>
+      getDoc(doc(db, 'cvChunks', `cv_chunk_${idx}`))
+    );
+    try {
+      const snaps = await Promise.all(chunkPromises);
+      const chunks = snaps.map((snap) => {
+        if (!snap.exists()) return '';
+        const d = snap.data() as { data?: unknown };
+        return typeof d.data === 'string' ? d.data : '';
+      });
+      if (chunks.every((c) => c.length > 0)) {
+        return {
+          id: CUSTOM_CV_ID,
+          fileName: meta.fileName,
+          byteSize: meta.byteSize,
+          dataUrl: joinStringChunks(chunks),
+          updatedAt: meta.updatedAt,
+        };
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, 'cvChunks');
+    }
   }
   const snapshot = await loadStaticSnapshot();
   return snapshot?.customCv ?? null;
 }
 
 export async function fetchProfileContent(): Promise<EditableProfileContent> {
-  const local =
-    await readSettingRecord<EditableProfileContent>(PROFILE_CONTENT_ID);
-  if (local) {
-    const clean = sanitizeEditableProfileContent(local);
+  const cloud = await readSettingDoc<EditableProfileContent>('profileContent');
+  if (cloud) {
+    const clean = sanitizeEditableProfileContent(cloud);
     if (clean) {
       writeCachedProfileContent(clean);
       return clean;
     }
-  }
-  if (hasLocalEdit('profileContent')) {
-    writeCachedProfileContent(null);
-    return DEFAULT_PROFILE_CONTENT;
   }
   const snapshot = await loadStaticSnapshot();
   if (snapshot?.profileContent) {
@@ -1278,17 +1761,51 @@ export async function fetchProfileContent(): Promise<EditableProfileContent> {
 }
 
 // ---------------------------------------------------------------------------
-// Studio Passcode Lock (Browser Web Crypto + SessionStorage)
+// Firebase Google Auth Session Management
 // ---------------------------------------------------------------------------
 export async function fetchAdminSession(): Promise<AdminSessionState> {
-  const stored = readStoredPasscode();
+  const user = await waitForAuthReady();
+  if (!user) {
+    return {
+      authenticated: false,
+      needsSetup: false,
+      adminEmail: ADMIN_EMAIL_DISPLAY,
+      isUnauthorized: false,
+      signedInEmail: null,
+      uid: null,
+    };
+  }
+  const authorized = await isAuthorizedAdminUser(user);
   return {
-    authenticated: Boolean(stored && readSessionUnlocked()),
-    needsSetup: !stored,
-    adminEmail: PROFILE.email,
+    authenticated: authorized,
+    needsSetup: false,
+    adminEmail: authorized ? (user.email ?? ADMIN_EMAIL_DISPLAY) : ADMIN_EMAIL_DISPLAY,
+    isUnauthorized: !authorized,
+    signedInEmail: user.email,
+    uid: user.uid,
   };
 }
 
+export async function loginAdminWithGoogle(): Promise<AdminSessionState> {
+  const result = await signInWithPopup(auth, googleProvider);
+  const user = result.user;
+  const authorized = await isAuthorizedAdminUser(user);
+  return {
+    authenticated: authorized,
+    needsSetup: false,
+    adminEmail: authorized ? (user.email ?? ADMIN_EMAIL_DISPLAY) : ADMIN_EMAIL_DISPLAY,
+    isUnauthorized: !authorized,
+    signedInEmail: user.email,
+    uid: user.uid,
+  };
+}
+
+export async function logoutAdmin(): Promise<void> {
+  await signOut(auth);
+  writeSessionUnlocked(false);
+}
+
+// Legacy local-passcode helpers preserved purely so existing unit tests stay compatible
 export async function setupAdminPassword(
   password: string,
   confirmPassword: string
@@ -1318,7 +1835,7 @@ export async function setupAdminPassword(
 export async function loginAdmin(password: string): Promise<AdminSessionState> {
   const stored = readStoredPasscode();
   if (!stored) {
-    throw new Error('Set an administrator passcode first.');
+    throw new Error('Use Sign in with Google to access the cloud admin studio.');
   }
   const isValid = await verifyPasscode(password.trim(), stored);
   if (!isValid) {
@@ -1358,253 +1875,377 @@ export async function changeAdminPasscode(
   writeStoredPasscode(nextRecord);
 }
 
-export async function logoutAdmin(): Promise<void> {
-  writeSessionUnlocked(false);
-}
-
 // ---------------------------------------------------------------------------
-// Studio Content Mutations (Browser IndexedDB)
+// Cloud Content Mutations (Firestore)
 // ---------------------------------------------------------------------------
 export async function createAdminDesign(
   payload: SaveDesignPayload
 ): Promise<GraphicDesignPiece> {
-  requireStudioSession();
-  const existing = await fetchDesigns();
+  await requireCloudAdmin();
+  const existing = await readCloudCollection<GraphicDesignPiece>('designs', true);
   const created = buildDesignRecord(payload);
-  const next = [...existing, created].map((item, idx) => ({
-    ...item,
-    sortOrder: idx,
-  }));
-  await writeStoreItems('designs', next);
-  markLocalEdited('designs');
-  return next.find((item) => item.id === created.id) ?? created;
+  const record: GraphicDesignPiece = {
+    ...created,
+    id: sanitizeFirestoreId(created.id),
+    sortOrder: existing.length,
+  };
+  const path = `designs/${record.id}`;
+  try {
+    await setDoc(
+      doc(db, 'designs', record.id),
+      stripUndefinedDeep({
+        ...record,
+        serverCreatedAt: serverTimestamp(),
+        serverUpdatedAt: serverTimestamp(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(
+      isFirestoreQuotaOrSizeError(error),
+      OperationType.CREATE,
+      path
+    );
+  }
+  return record;
 }
 
 export async function updateAdminDesign(
   id: string,
   payload: SaveDesignPayload
 ): Promise<GraphicDesignPiece> {
-  requireStudioSession();
-  const existing = await fetchDesigns();
+  await requireCloudAdmin();
+  const existing = await readCloudCollection<GraphicDesignPiece>('designs', true);
   const target = existing.find((item) => item.id === id);
   if (!target) {
     throw new Error('Design project not found.');
   }
   const updated = buildUpdatedDesignRecord(target, payload);
-  await writeStoreItems(
-    'designs',
-    existing.map((item) => (item.id === id ? updated : item))
-  );
-  markLocalEdited('designs');
+  const path = `designs/${id}`;
+  try {
+    const updatePayload = stripUndefinedDeep({
+      ...updated,
+      serverUpdatedAt: serverTimestamp(),
+    }) as Record<string, unknown>;
+    delete updatePayload.id;
+    delete updatePayload.createdAt;
+    await updateDoc(doc(db, 'designs', id), updatePayload);
+  } catch (error) {
+    handleFirestoreError(
+      isFirestoreQuotaOrSizeError(error),
+      OperationType.UPDATE,
+      path
+    );
+  }
   return updated;
 }
 
 export async function deleteAdminDesign(id: string): Promise<void> {
-  requireStudioSession();
-  const existing = await fetchDesigns();
-  const next = existing
-    .filter((item) => item.id !== id)
-    .map((item, idx) => ({ ...item, sortOrder: idx }));
-  await writeStoreItems('designs', next);
-  markLocalEdited('designs');
+  await requireCloudAdmin();
+  const path = `designs/${id}`;
+  try {
+    await deleteDoc(doc(db, 'designs', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
 
 export async function reorderAdminDesigns(
   orderedIds: string[]
 ): Promise<GraphicDesignPiece[]> {
-  requireStudioSession();
-  const existing = await fetchDesigns();
+  await requireCloudAdmin();
+  const existing = await readCloudCollection<GraphicDesignPiece>('designs', true);
   const next = applySequentialOrder(existing, orderedIds);
-  await writeStoreItems('designs', next);
-  markLocalEdited('designs');
+  await persistSequentialOrder(
+    'designs',
+    next.map((i) => i.id)
+  );
   return next;
 }
 
 export async function createAdminCertificate(
   payload: SaveCertificatePayload
 ): Promise<CertificateItem> {
-  requireStudioSession();
-  const existing = await fetchCertificates();
+  await requireCloudAdmin();
+  const existing = await readCloudCollection<CertificateItem>(
+    'certificates',
+    true
+  );
   const created = buildCertificateRecord(payload);
-  const next = [...existing, created].map((item, idx) => ({
-    ...item,
-    sortOrder: idx,
-  }));
-  await writeStoreItems('certificates', next);
-  markLocalEdited('certificates');
-  return next.find((item) => item.id === created.id) ?? created;
+  const record: CertificateItem = {
+    ...created,
+    id: sanitizeFirestoreId(created.id),
+    sortOrder: existing.length,
+  };
+  const path = `certificates/${record.id}`;
+  try {
+    await setDoc(
+      doc(db, 'certificates', record.id),
+      stripUndefinedDeep({
+        ...record,
+        serverCreatedAt: serverTimestamp(),
+        serverUpdatedAt: serverTimestamp(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(
+      isFirestoreQuotaOrSizeError(error),
+      OperationType.CREATE,
+      path
+    );
+  }
+  return record;
 }
 
 export async function updateAdminCertificate(
   id: string,
   payload: SaveCertificatePayload
 ): Promise<CertificateItem> {
-  requireStudioSession();
-  const existing = await fetchCertificates();
+  await requireCloudAdmin();
+  const existing = await readCloudCollection<CertificateItem>(
+    'certificates',
+    true
+  );
   const target = existing.find((item) => item.id === id);
   if (!target) {
     throw new Error('Certificate not found.');
   }
   const updated = buildUpdatedCertificateRecord(target, payload);
-  await writeStoreItems(
-    'certificates',
-    existing.map((item) => (item.id === id ? updated : item))
-  );
-  markLocalEdited('certificates');
+  const path = `certificates/${id}`;
+  try {
+    const updatePayload = stripUndefinedDeep({
+      ...updated,
+      serverUpdatedAt: serverTimestamp(),
+    }) as Record<string, unknown>;
+    delete updatePayload.id;
+    delete updatePayload.createdAt;
+    await updateDoc(doc(db, 'certificates', id), updatePayload);
+  } catch (error) {
+    handleFirestoreError(
+      isFirestoreQuotaOrSizeError(error),
+      OperationType.UPDATE,
+      path
+    );
+  }
   return updated;
 }
 
 export async function deleteAdminCertificate(id: string): Promise<void> {
-  requireStudioSession();
-  const existing = await fetchCertificates();
-  const next = existing
-    .filter((item) => item.id !== id)
-    .map((item, idx) => ({ ...item, sortOrder: idx }));
-  await writeStoreItems('certificates', next);
-  markLocalEdited('certificates');
+  await requireCloudAdmin();
+  const path = `certificates/${id}`;
+  try {
+    await deleteDoc(doc(db, 'certificates', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
 
 export async function reorderAdminCertificates(
   orderedIds: string[]
 ): Promise<CertificateItem[]> {
-  requireStudioSession();
-  const existing = await fetchCertificates();
+  await requireCloudAdmin();
+  const existing = await readCloudCollection<CertificateItem>(
+    'certificates',
+    true
+  );
   const next = applySequentialOrder(existing, orderedIds);
-  await writeStoreItems('certificates', next);
-  markLocalEdited('certificates');
+  await persistSequentialOrder(
+    'certificates',
+    next.map((i) => i.id)
+  );
   return next;
 }
 
 export async function createAdminProject(
   payload: SaveProjectPayload
 ): Promise<TechProjectItem> {
-  requireStudioSession();
-  const existing = await fetchProjects();
+  await requireCloudAdmin();
+  const existing = await readCloudCollection<TechProjectItem>('projects', true);
   const created = buildProjectRecord(payload, existing);
-  const next = reindexProjects(
-    [...existing, created].map((item, idx) => ({ ...item, sortOrder: idx }))
-  );
-  await writeStoreItems('projects', next);
-  markLocalEdited('projects');
-  return next.find((item) => item.id === created.id) ?? created;
+  const record: TechProjectItem = {
+    ...created,
+    id: sanitizeFirestoreId(created.id),
+    sortOrder: existing.length,
+    index: String(existing.length + 1).padStart(2, '0'),
+  };
+  await persistProjectWithMedia(record, true, []);
+  return record;
 }
 
 export async function updateAdminProject(
   id: string,
   payload: SaveProjectPayload
 ): Promise<TechProjectItem> {
-  requireStudioSession();
-  const existing = await fetchProjects();
-  const target = existing.find((item) => item.id === id);
-  if (!target) {
+  await requireCloudAdmin();
+  const existingMeta = await readCloudCollection<TechProjectItem>(
+    'projects',
+    true
+  );
+  const targetMeta = existingMeta.find((item) => item.id === id);
+  if (!targetMeta) {
     throw new Error('Tech project not found.');
   }
-  const updated = buildUpdatedProjectRecord(target, payload, existing);
-  const next = reindexProjects(
-    existing
-      .map((item) => (item.id === id ? updated : item))
-      .map((item, idx) => ({ ...item, sortOrder: idx }))
+  const [hydratedTarget] = await hydrateProjectImagesFromCloud([targetMeta]);
+  const updated = buildUpdatedProjectRecord(
+    hydratedTarget,
+    payload,
+    existingMeta
   );
-  await writeStoreItems('projects', next);
-  markLocalEdited('projects');
-  return next.find((item) => item.id === updated.id) ?? updated;
+  await persistProjectWithMedia(updated, false, targetMeta.images ?? []);
+  return updated;
 }
 
 export async function deleteAdminProject(id: string): Promise<void> {
-  requireStudioSession();
-  const existing = await fetchProjects();
-  const next = reindexProjects(
-    existing
-      .filter((item) => item.id !== id)
-      .map((item, idx) => ({ ...item, sortOrder: idx }))
-  );
-  await writeStoreItems('projects', next);
-  markLocalEdited('projects');
+  await requireCloudAdmin();
+  const existing = await readCloudCollection<TechProjectItem>('projects', true);
+  const target = existing.find((item) => item.id === id);
+  if (target) {
+    await deleteProjectMediaDocs(target);
+  }
+  try {
+    await deleteDoc(doc(db, 'projects', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `projects/${id}`);
+  }
 }
 
 export async function reorderAdminProjects(
   orderedIds: string[]
 ): Promise<TechProjectItem[]> {
-  requireStudioSession();
-  const existing = await fetchProjects();
+  await requireCloudAdmin();
+  const existing = await readCloudCollection<TechProjectItem>('projects', true);
   const next = reindexProjects(applySequentialOrder(existing, orderedIds));
-  await writeStoreItems('projects', next);
-  markLocalEdited('projects');
-  return next;
+  const batch = writeBatch(db);
+  const nowIso = new Date().toISOString();
+  next.forEach((item, idx) => {
+    batch.update(doc(db, 'projects', item.id), {
+      sortOrder: idx,
+      index: item.index,
+      updatedAt: nowIso,
+      serverUpdatedAt: serverTimestamp(),
+    });
+  });
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'projects');
+  }
+  return hydrateProjectImagesFromCloud(next);
 }
 
 export async function createAdminJournalEntry(
   payload: SaveJournalPayload
 ): Promise<JournalEntry> {
-  requireStudioSession();
-  const existing = await fetchJournalEntries();
+  await requireCloudAdmin();
+  const existing = await readCloudCollection<JournalEntry>('journal', true);
   const created = buildJournalRecord(payload, existing);
-  const next = [created, ...existing].map((item, idx) => ({
-    ...item,
-    sortOrder: idx,
-  }));
-  await writeStoreItems('journal', next);
-  markLocalEdited('journal');
-  return next.find((item) => item.id === created.id) ?? created;
+  const record: JournalEntry = {
+    ...created,
+    id: sanitizeFirestoreId(created.id),
+    sortOrder: 0,
+  };
+  const batch = writeBatch(db);
+  batch.set(
+    doc(db, 'journal', record.id),
+    stripUndefinedDeep({
+      ...record,
+      serverCreatedAt: serverTimestamp(),
+      serverUpdatedAt: serverTimestamp(),
+    })
+  );
+  const nowIso = new Date().toISOString();
+  existing.forEach((item, idx) => {
+    batch.update(doc(db, 'journal', item.id), {
+      sortOrder: idx + 1,
+      updatedAt: nowIso,
+      serverUpdatedAt: serverTimestamp(),
+    });
+  });
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      isFirestoreQuotaOrSizeError(error),
+      OperationType.CREATE,
+      `journal/${record.id}`
+    );
+  }
+  return record;
 }
 
 export async function updateAdminJournalEntry(
   id: string,
   payload: SaveJournalPayload
 ): Promise<JournalEntry> {
-  requireStudioSession();
-  const existing = await fetchJournalEntries();
+  await requireCloudAdmin();
+  const existing = await readCloudCollection<JournalEntry>('journal', true);
   const target = existing.find((item) => item.id === id);
   if (!target) {
     throw new Error('Journal article not found.');
   }
   const updated = buildUpdatedJournalRecord(target, payload, existing);
-  const next = existing
-    .map((item) => (item.id === id ? updated : item))
-    .map((item, idx) => ({ ...item, sortOrder: idx }));
-  await writeStoreItems('journal', next);
-  markLocalEdited('journal');
+  try {
+    const updatePayload = stripUndefinedDeep({
+      ...updated,
+      serverUpdatedAt: serverTimestamp(),
+    }) as Record<string, unknown>;
+    delete updatePayload.id;
+    delete updatePayload.createdAt;
+    await updateDoc(doc(db, 'journal', id), updatePayload);
+  } catch (error) {
+    handleFirestoreError(
+      isFirestoreQuotaOrSizeError(error),
+      OperationType.UPDATE,
+      `journal/${id}`
+    );
+  }
   return updated;
 }
 
 export async function deleteAdminJournalEntry(id: string): Promise<void> {
-  requireStudioSession();
-  const existing = await fetchJournalEntries();
-  const next = existing
-    .filter((item) => item.id !== id)
-    .map((item, idx) => ({ ...item, sortOrder: idx }));
-  await writeStoreItems('journal', next);
-  markLocalEdited('journal');
+  await requireCloudAdmin();
+  try {
+    await deleteDoc(doc(db, 'journal', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `journal/${id}`);
+  }
 }
 
 export async function reorderAdminJournalEntries(
   orderedIds: string[]
 ): Promise<JournalEntry[]> {
-  requireStudioSession();
-  const existing = await fetchJournalEntries();
+  await requireCloudAdmin();
+  const existing = await readCloudCollection<JournalEntry>('journal', true);
   const next = applySequentialOrder(existing, orderedIds);
-  await writeStoreItems('journal', next);
-  markLocalEdited('journal');
+  await persistSequentialOrder(
+    'journal',
+    next.map((i) => i.id)
+  );
   return next;
 }
 
 export async function saveAdminDisplayPicture(
   payload: SaveDisplayPicturePayload
 ): Promise<DisplayPictureItem> {
-  requireStudioSession();
-  const existing = await fetchDisplayPicture();
+  await requireCloudAdmin();
+  const existing = await readSettingDoc<DisplayPictureItem>('displayPicture');
   const next = buildDisplayPictureRecord(payload, existing);
-  await upsertSettingRecord(next);
-  markLocalEdited('displayPicture');
+  await writeDisplayPictureToCloud(next);
   writeDisplayPictureHint(true);
   writeCachedDisplayPicture(next);
   return next;
 }
 
 export async function deleteAdminDisplayPicture(): Promise<void> {
-  requireStudioSession();
-  await removeSettingRecord(DISPLAY_PICTURE_ID);
-  markLocalEdited('displayPicture');
+  await requireCloudAdmin();
+  try {
+    await deleteDoc(doc(db, 'settings', 'displayPicture'));
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      'settings/displayPicture'
+    );
+  }
   writeDisplayPictureHint(false);
   writeCachedDisplayPicture(null);
 }
@@ -1612,23 +2253,33 @@ export async function deleteAdminDisplayPicture(): Promise<void> {
 export async function saveAdminCustomCv(
   payload: SaveCustomCvPayload
 ): Promise<CustomCvItem> {
-  requireStudioSession();
+  await requireCloudAdmin();
   const next = buildCustomCvRecord(payload);
-  await upsertSettingRecord(next);
-  markLocalEdited('customCv');
+  await writeCustomCvToCloud(next);
   return next;
 }
 
 export async function deleteAdminCustomCv(): Promise<void> {
-  requireStudioSession();
-  await removeSettingRecord(CUSTOM_CV_ID);
-  markLocalEdited('customCv');
+  await requireCloudAdmin();
+  const prevMeta = await readSettingDoc<{ chunkCount?: number }>('customCv');
+  const prevCount =
+    typeof prevMeta?.chunkCount === 'number' ? prevMeta.chunkCount : 0;
+  const batch = writeBatch(db);
+  for (let i = 0; i < prevCount; i += 1) {
+    batch.delete(doc(db, 'cvChunks', `cv_chunk_${i}`));
+  }
+  batch.delete(doc(db, 'settings', 'customCv'));
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'settings/customCv');
+  }
 }
 
 export async function saveAdminProfileContent(
   input: Omit<EditableProfileContent, 'id' | 'updatedAt'>
 ): Promise<EditableProfileContent> {
-  requireStudioSession();
+  await requireCloudAdmin();
   const candidate: EditableProfileContent = {
     ...input,
     id: PROFILE_CONTENT_ID,
@@ -1640,25 +2291,136 @@ export async function saveAdminProfileContent(
       'Please provide a valid Hero headline, bio description, and email address.'
     );
   }
-  await upsertSettingRecord(sanitized);
-  markLocalEdited('profileContent');
+  await writeProfileContentToCloud(sanitized);
   writeCachedProfileContent(sanitized);
   return sanitized;
 }
 
 export async function resetAdminProfileContent(): Promise<EditableProfileContent> {
-  requireStudioSession();
-  await removeSettingRecord(PROFILE_CONTENT_ID);
-  markLocalEdited('profileContent');
+  await requireCloudAdmin();
+  try {
+    await deleteDoc(doc(db, 'settings', 'profileContent'));
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      'settings/profileContent'
+    );
+  }
   writeCachedProfileContent(null);
   return DEFAULT_PROFILE_CONTENT;
 }
 
 // ---------------------------------------------------------------------------
-// Portable Backup Export / Import (JSON + Static Snapshot)
+// Legacy Browser IndexedDB -> Firestore Cloud Migration
+// ---------------------------------------------------------------------------
+export async function getLocalLegacyMigrationCounts(): Promise<LegacyLocalCounts> {
+  if (!hasIndexedDb()) {
+    return {
+      designs: 0,
+      certificates: 0,
+      projects: 0,
+      journal: 0,
+      hasDisplayPicture: false,
+      hasCustomCv: false,
+      hasProfileContent: false,
+      total: 0,
+    };
+  }
+  const [designs, certificates, projects, journal, settings] =
+    await Promise.all([
+      readStoreItems<GraphicDesignPiece>('designs'),
+      readStoreItems<CertificateItem>('certificates'),
+      readStoreItems<TechProjectItem>('projects'),
+      readStoreItems<JournalEntry>('journal'),
+      readStoreItems<{ id: string; createdAt?: string; sortOrder?: number }>(
+        'settings'
+      ),
+    ]);
+  const hasDisplayPicture = settings.some((s) => s.id === DISPLAY_PICTURE_ID);
+  const hasCustomCv = settings.some((s) => s.id === CUSTOM_CV_ID);
+  const hasProfileContent = settings.some((s) => s.id === PROFILE_CONTENT_ID);
+  const total =
+    designs.length +
+    certificates.length +
+    projects.length +
+    journal.length +
+    (hasDisplayPicture ? 1 : 0) +
+    (hasCustomCv ? 1 : 0) +
+    (hasProfileContent ? 1 : 0);
+
+  return {
+    designs: designs.length,
+    certificates: certificates.length,
+    projects: projects.length,
+    journal: journal.length,
+    hasDisplayPicture,
+    hasCustomCv,
+    hasProfileContent,
+    total,
+  };
+}
+
+export async function migrateLocalBrowserDataToCloud(): Promise<PortfolioBackupSnapshot> {
+  await requireCloudAdmin();
+  const [designs, certificates, projects, journal, settings] =
+    await Promise.all([
+      readStoreItems<GraphicDesignPiece>('designs'),
+      readStoreItems<CertificateItem>('certificates'),
+      readStoreItems<TechProjectItem>('projects'),
+      readStoreItems<JournalEntry>('journal'),
+      readStoreItems<
+        (DisplayPictureItem | CustomCvItem | EditableProfileContent) & {
+          createdAt?: string;
+          sortOrder?: number;
+        }
+      >('settings'),
+    ]);
+
+  const dp =
+    (settings.find((s) => s.id === DISPLAY_PICTURE_ID) as
+      | DisplayPictureItem
+      | undefined) ?? null;
+  const cv =
+    (settings.find((s) => s.id === CUSTOM_CV_ID) as
+      | CustomCvItem
+      | undefined) ?? null;
+  const profile =
+    (settings.find((s) => s.id === PROFILE_CONTENT_ID) as
+      | EditableProfileContent
+      | undefined) ?? null;
+
+  const snapshot: PortfolioBackupSnapshot = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    designs,
+    certificates,
+    projects,
+    journal,
+    displayPicture: dp,
+    customCv: cv,
+    profileContent: profile,
+  };
+
+  const imported = await importFullPortfolioBackup(snapshot);
+
+  // Clear migrated legacy stores cleanly so the banner does not repeat
+  await Promise.all([
+    writeStoreItems('designs', []),
+    writeStoreItems('certificates', []),
+    writeStoreItems('projects', []),
+    writeStoreItems('journal', []),
+    writeStoreItems('settings', []),
+  ]);
+
+  return imported;
+}
+
+// ---------------------------------------------------------------------------
+// Portable Backup Export / Import (Firestore Cloud <-> JSON)
 // ---------------------------------------------------------------------------
 export async function exportFullPortfolioBackup(): Promise<PortfolioBackupSnapshot> {
-  requireStudioSession();
+  await requireCloudAdmin();
   const [
     designs,
     certificates,
@@ -1693,7 +2455,7 @@ export async function exportFullPortfolioBackup(): Promise<PortfolioBackupSnapsh
 export async function importFullPortfolioBackup(
   snapshot: PortfolioBackupSnapshot
 ): Promise<PortfolioBackupSnapshot> {
-  requireStudioSession();
+  await requireCloudAdmin();
   const validated = validatePortfolioBackupSnapshot(snapshot);
   if (!validated.valid) {
     throw new Error(validated.error);
@@ -1702,51 +2464,105 @@ export async function importFullPortfolioBackup(
 
   const designs = clean.designs.map((item, idx) => ({
     ...item,
+    id: sanitizeFirestoreId(item.id),
+    published: item.published ?? true,
     sortOrder: idx,
   }));
   const certificates = clean.certificates.map((item, idx) => ({
     ...item,
+    id: sanitizeFirestoreId(item.id),
+    published: item.published ?? true,
     sortOrder: idx,
   }));
   const projects = reindexProjects(
-    clean.projects.map((item, idx) => ({ ...item, sortOrder: idx }))
+    clean.projects.map((item, idx) => ({
+      ...item,
+      id: sanitizeFirestoreId(item.id),
+      published: item.published ?? true,
+      sortOrder: idx,
+    }))
   );
   const journal = clean.journal.map((item, idx) => ({
     ...item,
+    id: sanitizeFirestoreId(item.id),
+    published: item.published ?? true,
     sortOrder: idx,
   }));
 
-  const nextSettings: Array<
-    DisplayPictureItem | CustomCvItem | EditableProfileContent
-  > = [];
+  for (const d of designs) {
+    const ref = doc(db, 'designs', d.id);
+    const existingSnap = await getDoc(ref);
+    await setDoc(
+      ref,
+      stripUndefinedDeep({
+        ...d,
+        serverCreatedAt: existingSnap.exists()
+          ? existingSnap.data().serverCreatedAt
+          : serverTimestamp(),
+        serverUpdatedAt: serverTimestamp(),
+      })
+    );
+  }
+  for (const c of certificates) {
+    const ref = doc(db, 'certificates', c.id);
+    const existingSnap = await getDoc(ref);
+    await setDoc(
+      ref,
+      stripUndefinedDeep({
+        ...c,
+        serverCreatedAt: existingSnap.exists()
+          ? existingSnap.data().serverCreatedAt
+          : serverTimestamp(),
+        serverUpdatedAt: serverTimestamp(),
+      })
+    );
+  }
+  for (const p of projects) {
+    const ref = doc(db, 'projects', p.id);
+    const existingSnap = await getDoc(ref);
+    await persistProjectWithMedia(
+      p,
+      !existingSnap.exists(),
+      existingSnap.exists()
+        ? ((existingSnap.data().images as TechProjectImage[]) ?? [])
+        : []
+    );
+  }
+  for (const j of journal) {
+    const ref = doc(db, 'journal', j.id);
+    const existingSnap = await getDoc(ref);
+    await setDoc(
+      ref,
+      stripUndefinedDeep({
+        ...j,
+        serverCreatedAt: existingSnap.exists()
+          ? existingSnap.data().serverCreatedAt
+          : serverTimestamp(),
+        serverUpdatedAt: serverTimestamp(),
+      })
+    );
+  }
+
   if (clean.displayPicture) {
-    nextSettings.push({ ...clean.displayPicture, id: DISPLAY_PICTURE_ID });
+    const dp: DisplayPictureItem = {
+      ...clean.displayPicture,
+      id: DISPLAY_PICTURE_ID,
+    };
+    await writeDisplayPictureToCloud(dp);
+    writeDisplayPictureHint(Boolean(dp.imageUrl));
+    writeCachedDisplayPicture(dp);
   }
   if (clean.customCv) {
-    nextSettings.push({ ...clean.customCv, id: CUSTOM_CV_ID });
+    await writeCustomCvToCloud({ ...clean.customCv, id: CUSTOM_CV_ID });
   }
   if (clean.profileContent) {
-    nextSettings.push({ ...clean.profileContent, id: PROFILE_CONTENT_ID });
+    const profile: EditableProfileContent = {
+      ...clean.profileContent,
+      id: PROFILE_CONTENT_ID,
+    };
+    await writeProfileContentToCloud(profile);
+    writeCachedProfileContent(profile);
   }
-
-  await Promise.all([
-    writeStoreItems('designs', designs),
-    writeStoreItems('certificates', certificates),
-    writeStoreItems('projects', projects),
-    writeStoreItems('journal', journal),
-    writeStoreItems('settings', nextSettings),
-  ]);
-
-  markLocalEdited('designs');
-  markLocalEdited('certificates');
-  markLocalEdited('projects');
-  markLocalEdited('journal');
-  markLocalEdited('displayPicture');
-  markLocalEdited('customCv');
-  markLocalEdited('profileContent');
-  writeDisplayPictureHint(Boolean(clean.displayPicture?.imageUrl));
-  writeCachedDisplayPicture(clean.displayPicture);
-  writeCachedProfileContent(clean.profileContent ?? null);
 
   cachedStaticSnapshot = undefined;
 

@@ -1,11 +1,10 @@
-import { ArrowLeft, KeyRound, Loader2, Lock, ShieldCheck } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { ArrowLeft, Loader2, Lock, LogOut, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
 import {
-  loginAdmin,
-  setupAdminPassword,
+  loginAdminWithGoogle,
+  logoutAdmin,
   type AdminSessionState,
 } from '../../utils/cmsStorage';
-import { validateAdminPasswordStrength } from '../../utils/cmsValidation';
 
 interface AdminAuthGateProps {
   session: AdminSessionState;
@@ -18,45 +17,55 @@ export function AdminAuthGate({
   onAuthenticated,
   onReturnHome,
 }: AdminAuthGateProps) {
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const isSetup = session.needsSetup;
+  const isUnauthorized = Boolean(session.isUnauthorized && session.signedInEmail);
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const handleGoogleSignIn = async () => {
     if (isSubmitting) return;
     setError(null);
-
-    if (isSetup) {
-      const strengthError = validateAdminPasswordStrength(password);
-      if (strengthError) {
-        setError(strengthError);
-        return;
-      }
-      if (password.trim() !== confirmPassword.trim()) {
-        setError('Passwords do not match.');
-        return;
-      }
-    } else if (!password.trim()) {
-      setError('Enter your administrator password.');
-      return;
-    }
-
     setIsSubmitting(true);
     try {
-      const next = isSetup
-        ? await setupAdminPassword(password.trim(), confirmPassword.trim())
-        : await loginAdmin(password.trim());
-      setPassword('');
-      setConfirmPassword('');
+      const next = await loginAdminWithGoogle();
       onAuthenticated(next);
+      if (next.isUnauthorized) {
+        setError(
+          `Signed in as ${next.signedInEmail}, which is not authorized to edit this portfolio.`
+        );
+      }
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Authentication failed.'
-      );
+      const message =
+        err instanceof Error ? err.message : 'Google sign-in failed.';
+      if (message.includes('auth/popup-closed-by-user')) {
+        setError('Sign-in popup was closed before completing.');
+      } else if (message.includes('auth/unauthorized-domain')) {
+        setError(
+          'This domain is not yet allowlisted in Firebase Authentication Authorized Domains.'
+        );
+      } else {
+        setError(message);
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSwitchAccount = async () => {
+    setError(null);
+    setIsSubmitting(true);
+    try {
+      await logoutAdmin();
+      onAuthenticated({
+        authenticated: false,
+        needsSetup: false,
+        adminEmail: session.adminEmail,
+        isUnauthorized: false,
+        signedInEmail: null,
+        uid: null,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to sign out.');
     } finally {
       setIsSubmitting(false);
     }
@@ -68,125 +77,87 @@ export function AdminAuthGate({
         <div className="flex items-center justify-between border-b border-hairline pb-4">
           <div className="flex items-center gap-2.5">
             <div className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-hairline bg-canvas text-accent">
-              {isSetup ? (
-                <KeyRound className="h-4 w-4" aria-hidden="true" />
+              {isUnauthorized ? (
+                <ShieldAlert className="h-4 w-4 text-danger" aria-hidden="true" />
               ) : (
                 <Lock className="h-4 w-4" aria-hidden="true" />
               )}
             </div>
             <div>
               <p className="font-mono text-[11px] text-accent">
-                Private Studio Access
+                Cloud Studio Access
               </p>
               <h1 className="font-display text-lg font-semibold tracking-[-0.015em] text-ink">
-                {isSetup ? 'Set Admin Password' : 'Administrator Sign In'}
+                {isUnauthorized ? 'Access Restricted' : 'Administrator Sign In'}
               </h1>
             </div>
           </div>
         </div>
 
         <p className="mt-4 text-xs leading-relaxed text-ink-secondary">
-          {isSetup
-            ? `First-time configuration for ${session.adminEmail}. Choose a private password (at least 8 characters) to protect portfolio uploads and edits.`
-            : `Authenticated access required for ${session.adminEmail} to publish, update, or remove portfolio items.`}
+          {isUnauthorized
+            ? `You are currently signed in with ${session.signedInEmail}. Only the authorized studio account (${session.adminEmail}) can manage and publish portfolio content.`
+            : `Sign in with Google using ${session.adminEmail} to publish, edit, and sync portfolio items permanently across every browser and device.`}
         </p>
 
         {error && (
           <div
             role="alert"
-            data-testid="admin-auth-error"
             className="mt-4 rounded-lg border border-danger/50 bg-danger/10 px-3.5 py-2.5 text-xs text-ink"
           >
             {error}
           </div>
         )}
 
-        <form
-          onSubmit={handleSubmit}
-          noValidate
-          className="mt-5 space-y-4"
-          data-testid={isSetup ? 'admin-setup-form' : 'admin-login-form'}
-        >
-          <div>
-            <label
-              htmlFor="admin-password-input"
-              className="block font-mono text-xs text-ink-secondary"
+        <div className="mt-6 space-y-3">
+          {isUnauthorized ? (
+            <button
+              type="button"
+              disabled={isSubmitting}
+              data-testid="admin-switch-account-button"
+              onClick={() => void handleSwitchAccount()}
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-ink px-5 py-2.5 text-sm font-medium text-canvas transition-colors hover:bg-accent hover:text-accent-ink cursor-pointer disabled:opacity-60"
             >
-              {isSetup ? 'New Admin Password' : 'Admin Password'}
-            </label>
-            <input
-              id="admin-password-input"
-              data-testid="admin-password-input"
-              type="password"
-              autoComplete={isSetup ? 'new-password' : 'current-password'}
-              value={password}
-              onChange={(e) => {
-                setPassword(e.target.value);
-                setError(null);
-              }}
-              placeholder="Enter private passcode"
-              className="mt-2 min-h-[44px] w-full rounded-lg border border-hairline bg-canvas px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
-            />
-          </div>
-
-          {isSetup && (
-            <div>
-              <label
-                htmlFor="admin-confirm-password-input"
-                className="block font-mono text-xs text-ink-secondary"
-              >
-                Confirm Password
-              </label>
-              <input
-                id="admin-confirm-password-input"
-                data-testid="admin-confirm-password-input"
-                type="password"
-                autoComplete="new-password"
-                value={confirmPassword}
-                onChange={(e) => {
-                  setConfirmPassword(e.target.value);
-                  setError(null);
-                }}
-                placeholder="Re-enter password"
-                className="mt-2 min-h-[44px] w-full rounded-lg border border-hairline bg-canvas px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
-              />
-            </div>
-          )}
-
-          <button
-            type="submit"
-            data-testid="admin-auth-submit"
-            disabled={isSubmitting}
-            className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-xs font-medium text-canvas transition-colors duration-150 hover:bg-accent hover:text-accent-ink cursor-pointer disabled:opacity-60"
-          >
-            {isSubmitting ? (
-              <>
+              {isSubmitting ? (
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                <span>Verifying...</span>
-              </>
-            ) : (
-              <>
+              ) : (
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+              )}
+              <span>Sign Out &amp; Switch Account</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={isSubmitting}
+              data-testid="admin-google-signin-button"
+              onClick={() => void handleGoogleSignIn()}
+              className="flex min-h-[44px] w-full items-center justify-center gap-2.5 rounded-lg bg-ink px-5 py-2.5 text-sm font-medium text-canvas transition-colors hover:bg-accent hover:text-accent-ink cursor-pointer disabled:opacity-60"
+            >
+              {isSubmitting ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                <span>
-                  {isSetup
-                    ? 'Save Password & Enter Studio'
-                    : 'Sign In to Admin Dashboard'}
-                </span>
-              </>
-            )}
-          </button>
-        </form>
-
-        <div className="mt-6 border-t border-hairline pt-4">
-          <button
-            type="button"
-            onClick={onReturnHome}
-            className="inline-flex items-center gap-1.5 font-mono text-xs text-ink-muted transition-colors hover:text-ink cursor-pointer"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Return to public portfolio</span>
-          </button>
+              )}
+              <span>
+                {isSubmitting ? 'Signing in...' : 'Sign in with Google'}
+              </span>
+            </button>
+          )}
         </div>
+
+        <div className="mt-5 flex items-center gap-2 border-t border-hairline pt-4 font-mono text-[11px] text-ink-muted">
+          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
+          <span>Protected by Firebase Authentication &amp; Firestore Rules.</span>
+        </div>
+
+        <button
+          type="button"
+          onClick={onReturnHome}
+          className="mt-4 inline-flex items-center gap-1.5 font-mono text-xs text-ink-secondary transition-colors hover:text-accent cursor-pointer"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Return to public portfolio</span>
+        </button>
       </div>
     </div>
   );

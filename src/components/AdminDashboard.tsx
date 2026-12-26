@@ -1,8 +1,10 @@
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   ArrowLeft,
   Award,
   BookOpen,
   CheckCircle2,
+  CloudUpload,
   Code2,
   Image as ImageIcon,
   Loader2,
@@ -26,6 +28,7 @@ import {
   type PortfolioBackupSnapshot,
   type TechProjectItem,
 } from '../data/portfolioData';
+import { auth } from '../lib/firebase';
 import {
   fetchAdminSession,
   fetchCertificates,
@@ -35,8 +38,11 @@ import {
   fetchJournalEntries,
   fetchProfileContent,
   fetchProjects,
+  getLocalLegacyMigrationCounts,
   logoutAdmin,
+  migrateLocalBrowserDataToCloud,
   type AdminSessionState,
+  type LegacyLocalCounts,
 } from '../utils/cmsStorage';
 import type { ThemeMode } from '../utils/theme';
 import { AdminAuthGate } from './admin/AdminAuthGate';
@@ -87,6 +93,10 @@ export function AdminDashboard({
     DEFAULT_PROFILE_CONTENT
   );
   const [isLoadingData, setIsLoadingData] = useState(false);
+  const [legacyCounts, setLegacyCounts] = useState<LegacyLocalCounts | null>(
+    null
+  );
+  const [isMigratingLegacy, setIsMigratingLegacy] = useState(false);
   const [notice, setNotice] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -115,6 +125,7 @@ export function AdminDashboard({
         loadedDisplayPicture,
         loadedCustomCv,
         loadedProfileContent,
+        localMigration,
       ] = await Promise.all([
         fetchDesigns(),
         fetchCertificates(),
@@ -123,6 +134,7 @@ export function AdminDashboard({
         fetchDisplayPicture(),
         fetchCustomCv(),
         fetchProfileContent(),
+        getLocalLegacyMigrationCounts(),
       ]);
       setDesigns(loadedDesigns);
       setCertificates(loadedCerts);
@@ -131,21 +143,52 @@ export function AdminDashboard({
       setDisplayPicture(loadedDisplayPicture);
       setCustomCv(loadedCustomCv);
       setProfileContent(loadedProfileContent);
+      setLegacyCounts(localMigration.total > 0 ? localMigration : null);
     } catch (err) {
       setNotice({
         type: 'error',
         message:
           err instanceof Error
             ? err.message
-            : 'Unable to load stored CMS collections.',
+            : 'Unable to load cloud CMS collections.',
       });
     } finally {
       setIsLoadingData(false);
     }
   }, []);
 
+  const handleMigrateLegacy = async () => {
+    if (isMigratingLegacy) return;
+    setIsMigratingLegacy(true);
+    try {
+      await migrateLocalBrowserDataToCloud();
+      setLegacyCounts(null);
+      await loadAllCmsData();
+      onPublicPortfolioRefresh?.();
+      setNotice({
+        type: 'success',
+        message:
+          'Uploaded your previous browser-only items to Firebase Firestore permanently.',
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unable to migrate local browser data.',
+      });
+    } finally {
+      setIsMigratingLegacy(false);
+    }
+  };
+
   useEffect(() => {
     void loadSession();
+    const unsubscribe = onAuthStateChanged(auth, () => {
+      void loadSession();
+    });
+    return unsubscribe;
   }, [loadSession]);
 
   useEffect(() => {
@@ -460,6 +503,48 @@ export function AdminDashboard({
           </div>
         )}
 
+        {legacyCounts && legacyCounts.total > 0 && (
+          <div
+            data-testid="admin-legacy-migration-banner"
+            className="mt-6 flex flex-col gap-3 rounded-xl border border-accent/70 bg-surface p-4 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="flex items-start gap-3">
+              <CloudUpload
+                className="mt-0.5 h-4 w-4 shrink-0 text-accent"
+                aria-hidden="true"
+              />
+              <div>
+                <p className="font-display text-sm font-semibold text-ink">
+                  Previous browser-only data detected ({legacyCounts.total}{' '}
+                  item{legacyCounts.total === 1 ? '' : 's'})
+                </p>
+                <p className="mt-0.5 text-xs text-ink-secondary">
+                  Upload your saved items from this browser into Firebase so
+                  every browser and device sees them permanently.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={isMigratingLegacy}
+              onClick={() => void handleMigrateLegacy()}
+              className="inline-flex min-h-[38px] shrink-0 items-center justify-center gap-2 rounded-lg bg-ink px-4 py-2 text-xs font-medium text-canvas transition-colors hover:bg-accent hover:text-accent-ink cursor-pointer disabled:opacity-60"
+            >
+              {isMigratingLegacy ? (
+                <Loader2
+                  className="h-3.5 w-3.5 animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <CloudUpload className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>
+                {isMigratingLegacy ? 'Uploading...' : 'Sync Local Data to Cloud'}
+              </span>
+            </button>
+          </div>
+        )}
+
         <div className="mt-6">
           {isLoadingData ? (
             <div className="flex min-h-[260px] items-center justify-center rounded-xl border border-hairline bg-surface">
@@ -518,6 +603,7 @@ export function AdminDashboard({
               )}
               {activeTab === 'settings' && (
                 <AdminSettingsTab
+                  adminEmail={session.adminEmail}
                   counts={{
                     designs: designs.length,
                     certificates: certificates.length,

@@ -1,20 +1,20 @@
 import {
   Check,
+  Cloud,
   Download,
   FileJson,
   FileText,
-  KeyRound,
   Loader2,
   RotateCcw,
+  ShieldCheck,
   Upload,
 } from 'lucide-react';
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useRef, useState, type ChangeEvent } from 'react';
 import type {
   CustomCvItem,
   PortfolioBackupSnapshot,
 } from '../../data/portfolioData';
 import {
-  changeAdminPasscode,
   deleteAdminCustomCv,
   exportFullPortfolioBackup,
   importFullPortfolioBackup,
@@ -28,6 +28,7 @@ import { downloadBukarrCv, downloadCustomCv } from '../../utils/cvPdf';
 import { formatFileSize } from '../../utils/designValidation';
 
 interface AdminSettingsTabProps {
+  adminEmail: string;
   counts: {
     designs: number;
     certificates: number;
@@ -72,13 +73,13 @@ function readFileAsDataUrl(file: File): Promise<string> {
 }
 
 export function AdminSettingsTab({
+  adminEmail,
   counts,
   customCv,
   onCustomCvChange,
   onBackupImported,
   onNotify,
 }: AdminSettingsTabProps) {
-  // Export / Import state
   const [isExporting, setIsExporting] = useState(false);
   const [pendingBackup, setPendingBackup] =
     useState<PortfolioBackupSnapshot | null>(null);
@@ -87,18 +88,10 @@ export function AdminSettingsTab({
   const [isImporting, setIsImporting] = useState(false);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Custom PDF CV state
   const [isSavingCv, setIsSavingCv] = useState(false);
   const [cvError, setCvError] = useState<string | null>(null);
   const [confirmRemoveCv, setConfirmRemoveCv] = useState(false);
   const cvInputRef = useRef<HTMLInputElement | null>(null);
-
-  // Passcode state
-  const [currentPasscode, setCurrentPasscode] = useState('');
-  const [newPasscode, setNewPasscode] = useState('');
-  const [confirmNewPasscode, setConfirmNewPasscode] = useState('');
-  const [passcodeError, setPasscodeError] = useState<string | null>(null);
-  const [isUpdatingPasscode, setIsUpdatingPasscode] = useState(false);
 
   const handleExport = async (fileName: string, label: string) => {
     setIsExporting(true);
@@ -160,7 +153,7 @@ export function AdminSettingsTab({
       setImportFileName('');
       onNotify({
         type: 'success',
-        message: 'Portfolio backup restored across all sections.',
+        message: 'Portfolio backup synced permanently to Firebase Firestore.',
       });
     } catch (err) {
       const msg =
@@ -205,7 +198,7 @@ export function AdminSettingsTab({
       onCustomCvChange(saved);
       onNotify({
         type: 'success',
-        message: `Uploaded custom CV "${saved.fileName}".`,
+        message: `Uploaded custom CV "${saved.fileName}" to cloud storage.`,
       });
     } catch (err) {
       const msg =
@@ -228,7 +221,8 @@ export function AdminSettingsTab({
       setConfirmRemoveCv(false);
       onNotify({
         type: 'success',
-        message: 'Removed custom PDF CV. Visitors now receive the auto-generated CV.',
+        message:
+          'Removed custom PDF CV from the cloud. Visitors now receive the auto-generated CV.',
       });
     } catch (err) {
       onNotify({
@@ -241,51 +235,21 @@ export function AdminSettingsTab({
     }
   };
 
-  const handlePasscodeSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setPasscodeError(null);
-    if (!currentPasscode.trim()) {
-      setPasscodeError('Enter your current passcode.');
-      return;
-    }
-    setIsUpdatingPasscode(true);
-    try {
-      await changeAdminPasscode(
-        currentPasscode,
-        newPasscode,
-        confirmNewPasscode
-      );
-      setCurrentPasscode('');
-      setNewPasscode('');
-      setConfirmNewPasscode('');
-      onNotify({
-        type: 'success',
-        message: 'Administrator passcode updated successfully.',
-      });
-    } catch (err) {
-      setPasscodeError(
-        err instanceof Error ? err.message : 'Unable to update passcode.'
-      );
-    } finally {
-      setIsUpdatingPasscode(false);
-    }
-  };
-
   return (
     <div className="space-y-6" data-testid="admin-settings-panel">
-      {/* Backup & Static Snapshot Publishing */}
+      {/* Cloud Sync & Portable Backup */}
       <section className="rounded-xl border border-hairline bg-surface p-6 md:p-8">
         <div className="border-b border-hairline pb-5">
           <p className="font-mono text-xs text-accent">
-            Backup &amp; Portable Publishing
+            Firebase Cloud &amp; Backups
           </p>
           <h2 className="mt-1 font-display text-xl font-semibold text-ink">
-            Export, Restore &amp; Static Snapshot
+            Export, Restore &amp; Cloud Sync
           </h2>
           <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-ink-secondary">
-            Your portfolio changes are stored in this browser. Export a full
-            JSON backup anytime, or download a static snapshot file so every
-            visitor on any device sees your published work with zero backend.
+            Every edit and upload you save is stored permanently in Firebase
+            Firestore and appears across all browsers and devices immediately.
+            Use JSON backups anytime for portable copies or recovery.
           </p>
         </div>
 
@@ -340,7 +304,7 @@ export function AdminSettingsTab({
             onClick={() =>
               void handleExport('portfolio-snapshot.json', 'static snapshot')
             }
-            className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-accent bg-canvas px-4 py-2 text-xs font-medium text-ink transition-colors hover:bg-accent hover:text-accent-ink cursor-pointer disabled:opacity-60"
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-hairline bg-canvas px-4 py-2 text-xs font-medium text-ink transition-colors hover:border-accent hover:text-accent cursor-pointer disabled:opacity-60"
           >
             <FileJson className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
             <span>Export portfolio-snapshot.json</span>
@@ -348,7 +312,7 @@ export function AdminSettingsTab({
 
           <label
             htmlFor="admin-import-backup-input"
-            className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-hairline bg-canvas px-4 py-2 text-xs font-medium text-ink transition-colors hover:border-accent hover:text-accent"
+            className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-accent bg-canvas px-4 py-2 text-xs font-medium text-ink transition-colors hover:bg-accent hover:text-accent-ink"
           >
             <input
               ref={backupInputRef}
@@ -360,16 +324,9 @@ export function AdminSettingsTab({
               className="sr-only"
             />
             <Upload className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
-            <span>Import / Restore Backup</span>
+            <span>Import Backup to Cloud</span>
           </label>
         </div>
-
-        <p className="mt-4 rounded-lg border border-hairline bg-canvas px-4 py-3 font-mono text-[11px] leading-relaxed text-ink-secondary">
-          <span className="text-accent">Publish to all visitors:</span> 1) Click{' '}
-          <span className="text-ink">Export portfolio-snapshot.json</span>. 2)
-          Replace <span className="text-ink">public/portfolio-snapshot.json</span>{' '}
-          in your project and redeploy.
-        </p>
 
         {importError && (
           <p role="alert" className="mt-4 text-xs text-danger">
@@ -383,7 +340,7 @@ export function AdminSettingsTab({
             className="mt-5 rounded-xl border border-accent/70 bg-canvas p-5"
           >
             <p className="font-mono text-[11px] text-accent">
-              Ready to Restore Backup
+              Ready to Import into Firebase
             </p>
             <p className="mt-1 text-sm font-medium text-ink">
               {importFileName}
@@ -398,8 +355,8 @@ export function AdminSettingsTab({
               {pendingBackup.journal.length} journal note
               {pendingBackup.journal.length === 1 ? '' : 's'}
               {pendingBackup.displayPicture ? ', custom Display Picture' : ''}
-              {pendingBackup.customCv ? ', custom PDF CV' : ''}. Replacing current
-              data updates this browser immediately.
+              {pendingBackup.customCv ? ', custom PDF CV' : ''}. Importing writes
+              these records to Firestore so every browser sees them immediately.
             </p>
             <div className="mt-4 flex flex-wrap items-center gap-2.5">
               <button
@@ -417,7 +374,7 @@ export function AdminSettingsTab({
                 ) : (
                   <Check className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
-                <span>Replace Current Data</span>
+                <span>Sync Backup to Cloud</span>
               </button>
               <button
                 type="button"
@@ -444,9 +401,8 @@ export function AdminSettingsTab({
               Downloadable CV Document
             </h2>
             <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">
-              Upload your designed PDF CV (max 4 MB). When no custom PDF is
-              uploaded, the site automatically generates a fresh PDF from your
-              verified profile.
+              Upload your designed PDF CV (max 4 MB). Stored in Firestore chunks
+              so visitors on any browser download your latest CV automatically.
             </p>
           </div>
 
@@ -547,113 +503,56 @@ export function AdminSettingsTab({
           </div>
         </section>
 
-        {/* Change Admin Passcode */}
+        {/* Cloud Authentication Status */}
         <section className="rounded-xl border border-hairline bg-surface p-6 md:p-8">
           <div className="border-b border-hairline pb-5">
             <p className="font-mono text-xs text-accent">Studio Security</p>
             <h2 className="mt-1 font-display text-xl font-semibold text-ink">
-              Change Admin Passcode
+              Google Authentication &amp; Sync
             </h2>
             <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">
-              Update the passcode protecting your private `/admin` workspace.
-              Minimum 8 characters.
+              Your admin studio is protected by verified Google Sign-In and
+              Firestore security rules—no separate browser password is needed.
             </p>
           </div>
 
-          <form
-            onSubmit={handlePasscodeSubmit}
-            noValidate
-            className="mt-5 space-y-4"
-          >
-            <div>
-              <label
-                htmlFor="admin-current-passcode"
-                className="block font-mono text-xs text-ink-secondary"
-              >
-                Current Passcode
-              </label>
-              <input
-                id="admin-current-passcode"
-                data-testid="admin-current-passcode"
-                type="password"
-                autoComplete="current-password"
-                value={currentPasscode}
-                onChange={(e) => {
-                  setCurrentPasscode(e.target.value);
-                  setPasscodeError(null);
-                }}
-                placeholder="Enter current passcode"
-                className="mt-1.5 w-full rounded-lg border border-hairline bg-canvas px-4 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="admin-new-passcode"
-                className="block font-mono text-xs text-ink-secondary"
-              >
-                New Passcode
-              </label>
-              <input
-                id="admin-new-passcode"
-                data-testid="admin-new-passcode"
-                type="password"
-                autoComplete="new-password"
-                value={newPasscode}
-                onChange={(e) => {
-                  setNewPasscode(e.target.value);
-                  setPasscodeError(null);
-                }}
-                placeholder="At least 8 characters"
-                className="mt-1.5 w-full rounded-lg border border-hairline bg-canvas px-4 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="admin-confirm-new-passcode"
-                className="block font-mono text-xs text-ink-secondary"
-              >
-                Confirm New Passcode
-              </label>
-              <input
-                id="admin-confirm-new-passcode"
-                data-testid="admin-confirm-new-passcode"
-                type="password"
-                autoComplete="new-password"
-                value={confirmNewPasscode}
-                onChange={(e) => {
-                  setConfirmNewPasscode(e.target.value);
-                  setPasscodeError(null);
-                }}
-                placeholder="Re-enter new passcode"
-                className="mt-1.5 w-full rounded-lg border border-hairline bg-canvas px-4 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
-              />
-            </div>
-
-            {passcodeError && (
-              <p role="alert" className="text-xs text-danger">
-                {passcodeError}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              disabled={isUpdatingPasscode}
-              data-testid="admin-change-passcode-submit"
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-ink px-5 py-2 text-xs font-medium text-canvas transition-colors hover:bg-accent hover:text-accent-ink cursor-pointer disabled:opacity-60"
-            >
-              {isUpdatingPasscode ? (
-                <Loader2
-                  className="h-3.5 w-3.5 animate-spin"
+          <div className="mt-5 space-y-3">
+            <div className="rounded-xl border border-hairline bg-canvas p-4">
+              <div className="flex items-start gap-3">
+                <ShieldCheck
+                  className="mt-0.5 h-5 w-5 shrink-0 text-accent"
                   aria-hidden="true"
                 />
-              ) : (
-                <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-              <span>Update Passcode</span>
-            </button>
-          </form>
+                <div className="min-w-0 flex-1">
+                  <p className="font-display text-sm font-semibold text-ink">
+                    {adminEmail}
+                  </p>
+                  <p className="mt-0.5 font-mono text-[11px] text-ink-muted">
+                    Verified Google admin account
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-hairline bg-canvas p-4">
+              <div className="flex items-start gap-3">
+                <Cloud
+                  className="mt-0.5 h-5 w-5 shrink-0 text-accent"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="font-display text-sm font-semibold text-ink">
+                    Live Firestore Persistence
+                  </p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-ink-secondary">
+                    Published updates appear across every browser and device
+                    without exporting snapshots or redeploying. Drafts stay
+                    hidden from public visitors.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
         </section>
       </div>
     </div>

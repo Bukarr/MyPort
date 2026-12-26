@@ -24,7 +24,11 @@ import {
   buildProjectRecord,
   buildUpdatedJournalRecord,
   hashPasscode,
+  joinStringChunks,
   reindexProjects,
+  sanitizeFirestoreId,
+  splitStringIntoChunks,
+  stripUndefinedDeep,
   verifyPasscode,
 } from './cmsStorage';
 import {
@@ -882,4 +886,29 @@ test('SEO helpers generate search-engine-ready title, description, robots direct
     articleSchema.url,
     `https://bukarr.dev/journal/${article.slug}`
   );
+});
+
+test('Firestore helpers chunk CV data safely, strip undefined deeply, and sanitize document IDs', () => {
+  const sample = 'ABCDEFGHIJ'.repeat(12);
+  const chunks = splitStringIntoChunks(sample, 25);
+  assert.equal(chunks.length, 5);
+  assert.equal(chunks[0].length, 25);
+  assert.equal(joinStringChunks(chunks), sample);
+  assert.deepEqual(splitStringIntoChunks('', 10), []);
+
+  const cleaned = stripUndefinedDeep({
+    title: 'Hello',
+    optional: undefined,
+    nested: { keep: 1, drop: undefined },
+    list: [{ a: 1, b: undefined }],
+  });
+  assert.deepEqual(cleaned, {
+    title: 'Hello',
+    nested: { keep: 1 },
+    list: [{ a: 1 }],
+  });
+  assert.equal('optional' in cleaned, false);
+
+  assert.equal(sanitizeFirestoreId('proj/123 test!'), 'proj-123-test-');
+  assert.ok(sanitizeFirestoreId('a'.repeat(200)).length <= 120);
 });
